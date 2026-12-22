@@ -11,7 +11,12 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-ROOT_DIR = Path(__file__).resolve().parent
+if getattr(sys, "frozen", False):
+    # PyInstaller single-file exe: ROOT_DIR is where AI-VTuber-Tool.exe lives.
+    ROOT_DIR = Path(sys.executable).resolve().parent
+else:
+    ROOT_DIR = Path(__file__).resolve().parent
+FROZEN_EXE = bool(getattr(sys, "frozen", False))
 
 
 def _parse_requirements(req_path: Path) -> List[Tuple[str, str]]:
@@ -165,7 +170,9 @@ def run_checks(
 
     # 4. .venv
     venv_dir = ROOT_DIR / ".venv"
-    if venv_dir.exists():
+    if FROZEN_EXE:
+        add("가상환경(.venv)", "OK", "단일 .exe 번들 실행 — 별도 .venv 불필요")
+    elif venv_dir.exists():
         add("가상환경(.venv)", "OK", str(venv_dir))
     else:
         add(
@@ -194,7 +201,9 @@ def run_checks(
 
     missing_core = [m for m in missing_pkgs if m.split("==")[0] in core_required]
     pip_fix_cmd = r".venv\Scripts\python.exe -m pip install -r requirements.txt"
-    if strict_packages and missing_core:
+    if FROZEN_EXE:
+        add("필수 패키지", "OK", "단일 .exe에 필수 패키지 내장 — 별도 설치 불필요")
+    elif strict_packages and missing_core:
         add(
             "필수 패키지",
             "FAIL",

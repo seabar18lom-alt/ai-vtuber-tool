@@ -2,12 +2,17 @@
 import hashlib
 import logging
 import os
+import sys
 from pathlib import Path
 from typing import Any, Dict
 
 import httpx
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
+if getattr(sys, "frozen", False):
+    # Keep the TTS cache next to the exe (not inside the temp _MEIPASS folder).
+    ROOT_DIR = Path(sys.executable).resolve().parent
+else:
+    ROOT_DIR = Path(__file__).resolve().parent.parent
 AUDIO_CACHE = ROOT_DIR / "logs" / "tts_cache"
 AUDIO_CACHE.mkdir(parents=True, exist_ok=True)
 logger = logging.getLogger("vtuber.tts")

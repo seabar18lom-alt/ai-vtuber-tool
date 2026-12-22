@@ -45,3 +45,7 @@
 - `edge-tts==7.4.2` 실제 Windows 네트워크 합성 음질 및 브라우저 `<audio>` 재생·립싱크 체감
 - RTX 3060 `nvidia-smi` 인식, 로컬 Ollama `qwen2.5:7b` 실대화 속도, Razer Seiren V3 마이크 입력, OBS 투명 배경
 - `pyinstaller --clean build_exe.spec`으로 생성한 `AI-VTuber-Tool.exe`의 Windows 11 네이티브 창 실행
+
+## 6. 단일 `.exe` 외부 경로 보정 (GitHub Actions 빌드 직후)
+- `runtime/pack_loader.py`, `runtime/tts_engine.py`, `check_env.py` — PyInstaller 단일 파일 `.exe`로 실행하면 `__file__`이 임시 압축 해제 폴더(`_MEIPASS`)를 가리켜 외부 `character-pack/`·`logs/`를 찾지 못하던 문제를 수정. `sys.frozen`이면 `.exe`가 있는 폴더를 `ROOT_DIR`로 사용합니다(소스 실행·CI 테스트 동작은 그대로).
+- `check_env.py` — 번들 `.exe` 실행 시 `.venv`·고정 패키지 점검 항목은 "단일 .exe 내장"으로 OK 표시해 환경 점검 탭이 `FAIL`로 보이지 않게 처리.
