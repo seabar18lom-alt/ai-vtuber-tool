@@ -1,0 +1,45 @@
+name: Build Windows Single EXE (Console-Free)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11.9"
+
+      - name: Install core and GUI packaging dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-gui.txt
+
+      - name: Run smoke tests before packaging
+        run: python tests/test_smoke.py
+
+      - name: Build console-free AI-VTuber-Tool.exe
+        run: pyinstaller --clean build_exe.spec
+
+      - name: Assemble release folder (exe + external character-pack template)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release_pkg
+          Copy-Item dist/AI-VTuber-Tool.exe release_pkg/
+          Copy-Item -Recurse character-pack release_pkg/character-pack
+          Copy-Item README.md, TEST_CHECKLIST_5MIN.md, CREDITS.md release_pkg/
+          Compress-Archive -Path release_pkg/* -DestinationPath AI-VTuber-Tool-Windows.zip -Force
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-VTuber-Tool-Windows
+          path: AI-VTuber-Tool-Windows.zip

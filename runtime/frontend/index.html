@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 버튜버 제작 툴 v1.1</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>AI 버튜버 제작 툴 <small style="color:#98a2b8;font-weight:500;">v1.1</small></span>
+    </div>
+    <div class="top-actions">
+      <select id="packSelect" style="width:auto;min-width:150px;"></select>
+      <span id="wsBadge" class="badge">연결 중...</span>
+      <button id="copyObsBtn" class="btn small primary">OBS 주소 복사</button>
+    </div>
+  </header>
+
+  <div id="partsWarningBanner" class="banner-warn"></div>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="runtime">1. 실행 & 테스트</button>
+    <button class="tab" data-tab="appearance">2. 외형 작업실</button>
+    <button class="tab" data-tab="voice">3. 목소리 작업실</button>
+    <button class="tab" data-tab="character">4. 성격 작업실</button>
+    <button class="tab" data-tab="brain">5. 두뇌 & 비용 보호</button>
+    <button class="tab" data-tab="setup">6. 환경 점검 & 팩 관리</button>
+  </nav>
+
+  <main class="workspace">
+    <aside class="stage-card">
+      <div class="stage-wrap">
+        <canvas id="avatarCanvas" width="540" height="720"></canvas>
+        <div id="subtitleBox" class="subtitle-box">아래에서 말을 걸어 보세요. (예: 안녕 아키)</div>
+      </div>
+      <div class="emotion-row" id="emotionRow">
+        <button class="chip active" data-emotion="neutral">기본</button>
+        <button class="chip" data-emotion="happy">기쁨</button>
+        <button class="chip" data-emotion="shy">부끄</button>
+        <button class="chip" data-emotion="surprised">놀람</button>
+        <button class="chip" data-emotion="sad">슬픔</button>
+        <button class="chip" data-emotion="angry">화남</button>
+        <button class="chip" data-emotion="singing">노래</button>
+      </div>
+      <div style="font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <span id="stagePackName">캐릭터: 아키</span>
+        <span id="lastEngineBadge">엔진: 대기 중</span>
+      </div>
+      <audio id="ttsAudio" style="display:none;"></audio>
+    </aside>
+
+    <section class="panel-card">
+      <div class="tab-panel active" id="tab-runtime">
+        <h2>실행 & 테스트 (0단계 파트너 모드)</h2>
+        <p class="desc">말을 걸면 로컬 LLM(또는 오프라인)이 답하고, 실제 오디오 재생 시간에 맞춘 모음(아·이·우·에·오) 입 싱크가 동작합니다.</p>
+        <div id="chatLog" class="chat-log"></div>
+        <div class="chat-input-row">
+          <input id="chatInput" type="text" placeholder="안녕 아키! 오늘 목소리랑 입 모양 테스트해 보자" />
+          <button id="micBtn" class="btn">🎤 말하기</button>
+          <button id="sendBtn" class="btn primary">보내기</button>
+        </div>
+        <div id="runtimeNotice" class="status-line"></div>
+      </div>
+
+      <div class="tab-panel" id="tab-appearance">
+        <h2>외형 작업실 (파츠 연결 & 간편 리깅)</h2>
+        <div id="partsStatusBox" class="info-box">파츠 상태 확인 중...</div>
+        <div class="grid-2">
+          <div class="field"><label>눈 크기 <span id="val-eyeSize">1.0</span></label><input id="rig-eyeSize" type="range" min="0.7" max="1.35" step="0.05" /></div>
+          <div class="field"><label>입 크기 <span id="val-mouthSize">1.0</span></label><input id="rig-mouthSize" type="range" min="0.7" max="1.4" step="0.05" /></div>
+          <div class="field"><label>고개 기울기 <span id="val-headTilt">0</span>°</label><input id="rig-headTilt" type="range" min="-12" max="12" step="1" /></div>
+          <div class="field"><label>호흡 강도 <span id="val-breathAmount">1.0</span></label><input id="rig-breathAmount" type="range" min="0" max="2" step="0.1" /></div>
+          <div class="field"><label>머리카락 흔들림 <span id="val-hairSway">1.0</span></label><input id="rig-hairSway" type="range" min="0" max="2" step="0.1" /></div>
+          <div class="field"><label>깜빡임 주기(초) <span id="val-blinkRate">3.8</span></label><input id="rig-blinkRate" type="range" min="1.5" max="8" step="0.1" /></div>
+        </div>
+        <button id="saveAppearanceBtn" class="btn primary">외형 설정 저장 & OBS 반영</button>
+        <div id="appearanceStatus" class="status-line"></div>
+      </div>
+
+      <div class="tab-panel" id="tab-voice">
+        <h2>목소리 작업실</h2>
+        <p class="desc">기본은 무료 Edge-TTS 7.4.2(한국어 신경망 음성)이며 실패 시 브라우저 한국어 음성으로 자동 폴백합니다.</p>
+        <div class="field">
+          <label>TTS 엔진</label>
+          <select id="voice-provider">
+            <option value="edge_tts">Edge-TTS (무료 한국어 신경망 음성 권장)</option>
+            <option value="browser">브라우저 기본 한국어 음성 (완전 오프라인)</option>
+            <option value="melotts">로컬 MeloTTS 서버 (CPU 실시간)</option>
+            <option value="gptsovits">로컬 GPT-SoVITS 서버 (목소리 복제)</option>
+            <option value="silent">무음 (입 싱크만 테스트)</option>
+          </select>
+        </div>
+        <div class="grid-2">
+          <div class="field"><label>음성 모델명</label><input id="voice-model" type="text" placeholder="ko-KR-SunHiNeural" /></div>
+          <div class="field"><label>말하기 속도 <span id="val-voiceRate">1.05</span></label><input id="voice-rate" type="range" min="0.7" max="1.5" step="0.05" /></div>
+        </div>
+        <div class="field"><label>로컬 TTS 주소 (MeloTTS / GPT-SoVITS)</label><input id="voice-endpoint" type="text" /></div>
+        <div class="field"><label>테스트 문장</label><input id="voiceTestText" type="text" value="안녕하세요! 아키예요. 아 이 우 에 오 입 모양이 잘 맞나요?" /></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="saveVoiceBtn" class="btn primary">목소리 저장</button>
+          <button id="testVoiceBtn" class="btn accent2">목소리 + 모음 입 싱크 테스트</button>
+        </div>
+        <div id="voiceStatus" class="status-line"></div>
+      </div>
+
+      <div class="tab-panel" id="tab-character">
+        <h2>성격 작업실</h2>
+        <div class="grid-2">
+          <div class="field"><label>표시 이름</label><input id="char-name" type="text" /></div>
+          <div class="field"><label>말투 규칙</label><input id="char-style" type="text" /></div>
+        </div>
+        <div class="field"><label>성격 프롬프트</label><textarea id="char-prompt"></textarea></div>
+        <div class="field"><label>방송 안전 규칙</label><textarea id="char-safety" style="min-height:56px;"></textarea></div>
+        <div class="field"><label>금지 단어 (쉼표 구분, 비워 두면 비활성)</label><input id="char-forbidden" type="text" placeholder="차단할 단어가 있으면 쉼표로 입력" /></div>
+        <button id="saveCharacterBtn" class="btn primary">성격 저장</button>
+        <div id="characterStatus" class="status-line"></div>
+      </div>
+
+      <div class="tab-panel" id="tab-brain">
+        <h2>두뇌 설정 (로컬 무료 기본 + API 선택형)</h2>
+        <p class="desc">로컬 Ollama를 쓰려면 ollama.com 설치 후 <code>ollama pull qwen2.5:7b</code>를 한 번 실행하세요. API 키는 응답에서 자동 마스킹됩니다.</p>
+        <div class="field">
+          <label>두뇌 방식</label>
+          <select id="brain-provider">
+            <option value="ollama">로컬 기본 (Ollama 무료 · 미연결 시 오프라인 폴백)</option>
+            <option value="hybrid">하이브리드 (평소 로컬 + 긴/어려운 질문만 API)</option>
+            <option value="api">API 전용 (상한 도달 시 로컬 자동 전환)</option>
+            <option value="offline">오프라인 테스트 전용</option>
+          </select>
+        </div>
+        <div class="grid-2">
+          <div class="field"><label>Ollama 주소</label><input id="brain-ollamaUrl" type="text" /></div>
+          <div class="field"><label>로컬 모델명</label><input id="brain-model" type="text" /></div>
+        </div>
+        <button id="checkOllamaBtn" class="btn small">Ollama 연결 확인</button>
+        <span id="ollamaStatus" style="font-size:12.5px;margin-left:8px;color:var(--muted);"></span>
+
+        <h3>선택형 API & 비용 상한</h3>
+        <div class="grid-2">
+          <div class="field"><label>API Base URL (OpenAI 호환)</label><input id="brain-apiBaseUrl" type="text" /></div>
+          <div class="field"><label>API 모델명</label><input id="brain-apiModel" type="text" /></div>
+          <div class="field"><label>API 키 (선택 · 비워두면 로컬 전용)</label><input id="brain-apiKey" type="password" /></div>
+          <div class="field"><label>하루 호출 상한 (회)</label><input id="brain-callLimit" type="number" min="1" max="1000" /></div>
+          <div class="field"><label>하루 비용 상한 (USD)</label><input id="brain-costLimit" type="number" step="0.05" min="0.05" /></div>
+          <div class="field"><label>최소 호출 간격 (초)</label><input id="brain-minInterval" type="number" step="0.5" min="0" /></div>
+        </div>
+        <div id="usageInfo" class="info-box">오늘 API 사용량: 0회 / $0.00</div>
+        <div class="field"><label>로컬 기억 요약 (저장해도 기존 대화 기록은 보존됩니다)</label><textarea id="memory-summary" style="min-height:56px;"></textarea></div>
+        <button id="saveBrainBtn" class="btn primary">두뇌 & 기억 저장</button>
+        <div id="brainStatus" class="status-line"></div>
+      </div>
+
+      <div class="tab-panel" id="tab-setup">
+        <h2>환경 점검 & 캐릭터 팩 관리</h2>
+        <div id="envCheckBox" class="info-box">환경 점검 불러오는 중...</div>
+        <h3>새 캐릭터 팩 만들기</h3>
+        <div class="grid-2">
+          <div class="field"><label>새 팩 ID (영문 소문자·숫자)</label><input id="newPackId" type="text" placeholder="예: haru" /></div>
+          <div class="field"><label>캐릭터 이름</label><input id="newPackName" type="text" placeholder="예: 하루" /></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="createPackBtn" class="btn primary">새 캐릭터 팩 생성</button>
+          <button id="exportPackBtn" class="btn">현재 팩 ZIP 내보내기</button>
+        </div>
+        <div id="setupStatus" class="status-line"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/avatar.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

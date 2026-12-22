@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>OBS Avatar Overlay</title>
+  <style>
+    html, body { margin: 0; padding: 0; background: transparent !important; overflow: hidden; width: 100%; height: 100%; }
+    canvas { width: 100vw; height: 100vh; display: block; }
+  </style>
+</head>
+<body>
+  <canvas id="obsCanvas" width="540" height="720"></canvas>
+  <script src="/static/avatar.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const packId = params.get("pack") || "aki";
+    const renderer = new window.AvatarRenderer(document.getElementById("obsCanvas"), { transparent: true });
+    let lastVisemes = [];
+    async function loadInitial() {
+      const res = await fetch(`/api/packs/${encodeURIComponent(packId)}`);
+      if (res.ok) renderer.setPack(await res.json());
+    }
+    function connectWS() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws`);
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          if (msg.pack_id && msg.pack_id !== packId) return;
+          if (msg.type === "pack_updated" && msg.pack) renderer.setPack(msg.pack);
+          else if (msg.type === "emotion") renderer.setEmotion(msg.emotion);
+          else if (msg.type === "speak") {
+            if (msg.emotion) renderer.setEmotion(msg.emotion);
+            if (msg.visemes) { lastVisemes = msg.visemes; renderer.playVisemes(msg.visemes); }
+          } else if (msg.type === "sync_audio_duration" && msg.duration_ms > 0) {
+            renderer.playVisemes(msg.visemes || lastVisemes, msg.duration_ms);
+          }
+        } catch {}
+      };
+      ws.onclose = () => setTimeout(connectWS, 1500);
+    }
+    loadInitial();
+    connectWS();
+  </script>
+</body>
+</html>

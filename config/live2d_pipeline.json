@@ -1,0 +1,11 @@
+{
+  "recommended_rigging_path": "live2d-from-image + psd2live",
+  "alternative_pipeline": "live2d-auto-pipeline (Mode D)",
+  "repos": {
+    "live2d_auto_pipeline": "https://github.com/CirnoOwO/live2d-auto-pipeline",
+    "psd2live": "https://github.com/tsunehimatoi/psd2live",
+    "live2d_from_image": "https://github.com/shino369/live2d-from-image",
+    "open_llm_vtuber": "https://github.com/Open-LLM-VTuber/Open-LLM-VTuber",
+    "airi": "https://github.com/moeru-ai/airi"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "provider": "edge_tts",
+  "model": "ko-KR-SunHiNeural",
+  "rate": 1.05,
+  "pitch": 1.1,
+  "local_endpoint": "http://127.0.0.1:9880",
+  "note": "기본값은 무료 Edge-TTS 7.4.2(ko-KR-SunHiNeural)이며 실패 시 브라우저 한국어 음성으로 안전 폴백합니다."
+}

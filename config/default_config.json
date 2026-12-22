@@ -1,0 +1,8 @@
+{
+  "host": "127.0.0.1",
+  "port": 8765,
+  "default_pack": "aki",
+  "open_browser": true,
+  "log_dir": "logs",
+  "note": "API 키는 이 파일에 적지 말고 환경변수(VTUBER_API_KEY) 또는 캐릭터 팩 설정을 사용하세요."
+}

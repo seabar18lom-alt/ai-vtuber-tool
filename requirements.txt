@@ -1,0 +1,11 @@
+# AI VTuber Tool v1.1 - Stage 0 Core Runtime (Python 3.11 pinned)
+fastapi==0.115.6
+uvicorn==0.34.0
+websockets==14.1
+pydantic==2.10.4
+httpx==0.28.1
+python-multipart==0.0.20
+psutil==6.1.1
+edge-tts==7.4.2
+Pillow==11.1.0
+numpy==2.1.3
