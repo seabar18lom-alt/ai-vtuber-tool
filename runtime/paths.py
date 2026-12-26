@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
 CREATE_NO_WINDOW = 0x08000000
 DEFAULT_UPDATER_MANIFEST_URL = "https://api.github.com/repos/seabar18lom-alt/ai-vtuber-tool/releases/latest"
 DEFAULT_UPDATER_TOKEN_ENV = "VTUBER_GITHUB_TOKEN"
