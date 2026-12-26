@@ -138,7 +138,15 @@ def main():
         "clear_history": True,
     })
 
-    print("\nALL v1.1 REGRESSION & SMOKE TESTS PASSED!")
+    print("\nALL REGRESSION & SMOKE TESTS PASSED!")
+
+
+import unittest  # noqa: E402
+
+
+class TestSmokeRegression(unittest.TestCase):
+    def test_v11_smoke_and_regression_suite(self):
+        main()
 
 
 if __name__ == "__main__":

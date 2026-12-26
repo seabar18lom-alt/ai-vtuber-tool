@@ -1,18 +1,23 @@
-"""AI 버튜버 제작 툴 v1.1 — 0단계 런타임 서버 (Bugs #3, #7, #8 fixed)."""
+"""AI 버튜버 제작 툴 v2.0.0 — 런타임 서버 + 앱 설정 + 자동 업데이트 + 파이프라인/환경 진단 API."""
+from __future__ import annotations
+
 import json
 import logging
 import os
+import threading
+import traceback
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from check_env import run_checks
+from pipeline.live2d_bridge import inspect_pipeline_readiness
 from runtime.brain_router import check_ollama, generate_reply
 from runtime.lipsync import text_to_visemes
 from runtime.pack_loader import (
@@ -25,21 +30,77 @@ from runtime.pack_loader import (
     sanitize_pack_for_client,
     save_pack_section,
 )
+from runtime.paths import (
+    APP_VERSION,
+    load_app_config,
+    read_recent_logs,
+    resolve_app_dir,
+    resolve_bundle_dir,
+    save_app_config,
+    setup_file_logging,
+)
 from runtime.tts_engine import AUDIO_CACHE, synthesize_speech
+from runtime.updater import (
+    UpdateError,
+    check_for_update,
+    effective_app_version,
+    perform_update,
+)
 
-FRONTEND_DIR = Path(__file__).resolve().parent / "frontend"
+FRONTEND_DIR = resolve_bundle_dir() / "runtime" / "frontend"
+if not FRONTEND_DIR.exists():
+    FRONTEND_DIR = Path(__file__).resolve().parent / "frontend"
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
+SERVER_LOG_FILE = setup_file_logging("server")
 logger = logging.getLogger("vtuber.server")
 
-app = FastAPI(title="AI 버튜버 제작 툴 v1.1")
+app = FastAPI(title=f"AI 버튜버 제작 툴 v{APP_VERSION}", version=APP_VERSION)
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
 ALLOWED_ASSET_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".moc3", ".json"}
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+_shutdown_callback: Optional[Callable[[], None]] = None
+_update_lock = threading.Lock()
+_update_in_progress = False
+
+
+def set_shutdown_callback(cb: Optional[Callable[[], None]]) -> None:
+    """GUI 런처가 업데이트 교체 종료 시 창과 서버를 안전 종료할 수 있도록 콜백을 등록한다."""
+    global _shutdown_callback
+    _shutdown_callback = cb
+
+
+def _schedule_app_exit(delay_sec: float = 0.8) -> None:
+    cb = _shutdown_callback
+    if cb is None:
+        return
+
+    def _delayed() -> None:
+        try:
+            cb()
+        except Exception:
+            logger.exception("업데이트 종료 콜백 실행 중 오류")
+
+    timer = threading.Timer(delay_sec, _delayed)
+    timer.daemon = True
+    timer.start()
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    logger.error("처리되지 않은 서버 오류 (%s %s): %s\n%s", request.method, request.url.path, exc, traceback.format_exc())
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": f"서버 처리 중 오류가 발생했습니다({exc.__class__.__name__}: {exc}). 로그 파일을 확인해 주세요.",
+            "log_file": str(os.environ.get("VTUBER_LOG_FILE", SERVER_LOG_FILE)),
+        },
+    )
 
 
 class ConnectionManager:
@@ -92,6 +153,17 @@ class SpeakTestRequest(BaseModel):
     emotion: str = "happy"
 
 
+class AppConfigUpdateRequest(BaseModel):
+    default_pack: Optional[str] = None
+    port: Optional[int] = None
+    open_browser: Optional[bool] = None
+    updater: Optional[Dict[str, Any]] = None
+
+
+class UpdaterApplyRequest(BaseModel):
+    force_check: bool = True
+
+
 @app.get("/")
 async def index():
     return FileResponse(str(FRONTEND_DIR / "index.html"))
@@ -125,20 +197,52 @@ async def serve_pack_asset(pack_id: str, asset_path: str):
 
 @app.get("/api/health")
 async def api_health():
+    cfg = load_app_config()
+    upd = cfg.get("updater") or {}
     return {
         "status": "ok",
-        "version": "1.1.0-stage0",
-        "port": int(os.environ.get("VTUBER_PORT", "8765")),
-        "default_pack": os.environ.get("VTUBER_DEFAULT_PACK", "aki"),
+        "version": APP_VERSION,
+        "port": int(os.environ.get("VTUBER_PORT", str(cfg.get("port", 8765)))),
+        "default_pack": os.environ.get("VTUBER_DEFAULT_PACK", str(cfg.get("default_pack", "aki"))),
         "text_only": os.environ.get("VTUBER_TEXT_ONLY") == "1",
         "no_api": os.environ.get("VTUBER_NO_API") == "1",
-        "log_file": os.environ.get("VTUBER_LOG_FILE", ""),
+        "log_file": os.environ.get("VTUBER_LOG_FILE", str(SERVER_LOG_FILE)),
+        "updater_enabled": bool(upd.get("enabled", True)),
+        "updater_auto_apply": bool(upd.get("auto_apply", False)),
     }
 
 
+@app.get("/api/app-config")
+async def api_get_app_config():
+    cfg = load_app_config()
+    return cfg
+
+
+@app.put("/api/app-config")
+async def api_save_app_config(req: AppConfigUpdateRequest):
+    updates: Dict[str, Any] = {}
+    if req.default_pack is not None:
+        updates["default_pack"] = safe_pack_id(req.default_pack)
+    if req.port is not None:
+        if not (1024 <= int(req.port) <= 65535):
+            raise HTTPException(status_code=400, detail="포트 번호는 1024~65535 범위여야 합니다.")
+        updates["port"] = int(req.port)
+    if req.open_browser is not None:
+        updates["open_browser"] = bool(req.open_browser)
+    if req.updater is not None:
+        updates["updater"] = dict(req.updater)
+    try:
+        saved = save_app_config(updates)
+        logger.info("앱 설정 저장 완료 (updater.enabled=%s)", (saved.get("updater") or {}).get("enabled"))
+        return saved
+    except Exception as exc:
+        logger.exception("앱 설정 저장 실패")
+        raise HTTPException(status_code=500, detail=f"앱 설정 저장 실패: {exc}")
+
+
 @app.get("/api/check-env")
-async def api_check_env(request: Request, pack: str = "aki"):
-    """Bug #3: 현재 서버 포트를 전달해 자기 포트 오판(FAIL)을 방지하고, run_in_threadpool로 논블로킹 실행합니다."""
+async def api_check_env(request: Request, pack: str = "aki", check_remote: bool = True):
+    """현재 서버 포트를 전달해 자기 포트 오판(FAIL)을 방지하고, run_in_threadpool로 논블로킹 실행합니다."""
     current_port = request.url.port or int(os.environ.get("VTUBER_PORT", "8765"))
     return await run_in_threadpool(
         run_checks,
@@ -146,7 +250,146 @@ async def api_check_env(request: Request, pack: str = "aki"):
         port=current_port,
         strict_packages=False,
         ignore_port_in_use=True,
+        check_remote_updater=check_remote,
     )
+
+
+@app.get("/api/pipeline/status")
+async def api_pipeline_status(pack: str = "aki"):
+    pid = safe_pack_id(pack)
+    return await run_in_threadpool(inspect_pipeline_readiness, pid)
+
+
+@app.get("/api/logs/recent")
+async def api_recent_logs(lines: int = 80):
+    bounded = max(1, min(500, int(lines)))
+    return await run_in_threadpool(read_recent_logs, None, bounded)
+
+
+@app.get("/api/updater/check")
+async def api_updater_check():
+    cfg = load_app_config()
+    upd_cfg = dict(cfg.get("updater") or {})
+    cur_ver = effective_app_version(cfg.get("version"), APP_VERSION)
+    if not bool(upd_cfg.get("enabled", False)):
+        return {
+            "ok": True,
+            "status": "disabled",
+            "has_update": False,
+            "current_version": cur_ver,
+            "latest_version": cur_ver,
+            "message": "자동 업데이트가 비활성화되어 있습니다. 설정에서 켜고 다시 확인해 주세요.",
+        }
+    if not str(upd_cfg.get("manifest_url") or "").strip():
+        return {
+            "ok": False,
+            "status": "missing_url",
+            "has_update": False,
+            "current_version": cur_ver,
+            "latest_version": cur_ver,
+            "message": "업데이트 manifest_url이 비어 있습니다. 설정에서 URL을 입력해 주세요.",
+        }
+    try:
+        info = await run_in_threadpool(check_for_update, upd_cfg, cur_ver)
+    except UpdateError as exc:
+        logger.warning("업데이트 확인 실패: %s", exc)
+        return {
+            "ok": False,
+            "status": "error",
+            "has_update": False,
+            "current_version": cur_ver,
+            "latest_version": "",
+            "message": str(exc),
+        }
+    except Exception as exc:
+        logger.exception("업데이트 확인 중 예기치 않은 오류")
+        return {
+            "ok": False,
+            "status": "error",
+            "has_update": False,
+            "current_version": cur_ver,
+            "latest_version": "",
+            "message": f"업데이트 확인 중 오류가 발생했습니다: {exc}",
+        }
+
+    if info is None:
+        return {
+            "ok": True,
+            "status": "disabled",
+            "has_update": False,
+            "current_version": cur_ver,
+            "latest_version": cur_ver,
+            "message": "업데이트 채널이 꺼져 있습니다.",
+        }
+    if info.has_update:
+        return {
+            "ok": True,
+            "status": "update_available",
+            "has_update": True,
+            "current_version": cur_ver,
+            "latest_version": info.latest_version,
+            "has_sha256": bool(info.sha256),
+            "info": info.to_dict(),
+            "message": f"새 버전 {info.latest_version}을(를) 사용할 수 있습니다 (현재 v{cur_ver}).",
+        }
+    return {
+        "ok": True,
+        "status": "up_to_date",
+        "has_update": False,
+        "current_version": cur_ver,
+        "latest_version": info.latest_version,
+        "info": info.to_dict(),
+        "message": f"현재 최신 버전(v{cur_ver})입니다.",
+    }
+
+
+@app.post("/api/updater/apply")
+async def api_updater_apply(req: UpdaterApplyRequest | None = None):
+    global _update_in_progress
+    with _update_lock:
+        if _update_in_progress:
+            raise HTTPException(status_code=409, detail="이미 업데이트가 진행 중입니다.")
+        _update_in_progress = True
+
+    try:
+        cfg = load_app_config()
+        upd_cfg = dict(cfg.get("updater") or {})
+        cur_ver = effective_app_version(cfg.get("version"), APP_VERSION)
+        if not bool(upd_cfg.get("enabled", False)) or not str(upd_cfg.get("manifest_url") or "").strip():
+            raise HTTPException(status_code=400, detail="업데이트 채널이 비활성화되었거나 URL이 비어 있습니다.")
+
+        info = await run_in_threadpool(check_for_update, upd_cfg, cur_ver)
+        if info is None or not info.has_update:
+            return {
+                "ok": True,
+                "mode": "up_to_date",
+                "requires_exit": False,
+                "message": f"이미 최신 버전(v{cur_ver})입니다.",
+            }
+
+        res = await run_in_threadpool(
+            perform_update,
+            info,
+            resolve_app_dir(),
+            timeout_sec=float(upd_cfg.get("timeout_sec", 60.0) or 60.0),
+            backup_dir_name=str(upd_cfg.get("backup_dir") or ".backup_prev"),
+            updater_cfg=upd_cfg,
+        )
+        logger.info("업데이트 적용 결과: mode=%s version=%s", res.get("mode"), res.get("version"))
+        if res.get("requires_exit"):
+            _schedule_app_exit(0.8)
+        return {"ok": True, **res}
+    except HTTPException:
+        raise
+    except UpdateError as exc:
+        logger.warning("업데이트 적용 실패: %s", exc)
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.exception("업데이트 적용 중 예기치 않은 오류")
+        raise HTTPException(status_code=500, detail=f"업데이트 적용 실패: {exc}")
+    finally:
+        with _update_lock:
+            _update_in_progress = False
 
 
 @app.get("/api/ollama-check")
@@ -215,23 +458,30 @@ async def api_chat(req: ChatRequest):
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
 
-    result = await generate_reply(req.text, pack, force_no_api=req.no_api)
+    try:
+        result = await generate_reply(req.text, pack, force_no_api=req.no_api)
 
-    brain = pack.get("brain", {})
-    brain["daily_usage"] = result["daily_usage"]
-    save_pack_section(req.pack_id, "brain", brain, internal_update=True)
+        brain = pack.get("brain", {})
+        brain["daily_usage"] = result["daily_usage"]
+        save_pack_section(req.pack_id, "brain", brain, internal_update=True)
 
-    memory = pack.get("memory", {"summary": "", "user_notes": [], "history": []})
-    history = memory.get("history", [])
-    history.append({"role": "user", "content": req.text})
-    history.append({"role": "assistant", "content": result["reply"], "emotion": result["emotion"]})
-    memory["history"] = history[-40:]
-    save_pack_section(req.pack_id, "memory", memory, internal_update=True)
+        memory = pack.get("memory", {"summary": "", "user_notes": [], "history": []})
+        history = memory.get("history", [])
+        history.append({"role": "user", "content": req.text})
+        history.append({"role": "assistant", "content": result["reply"], "emotion": result["emotion"]})
+        memory["history"] = history[-40:]
+        save_pack_section(req.pack_id, "memory", memory, internal_update=True)
 
-    voice_cfg = pack.get("voice", {})
-    speech_rate = float(voice_cfg.get("rate", 1.05))
-    visemes = text_to_visemes(result["reply"], speech_rate=speech_rate)
-    tts_res = await synthesize_speech(result["reply"], voice_cfg)
+        voice_cfg = pack.get("voice", {})
+        speech_rate = float(voice_cfg.get("rate", 1.05))
+        visemes = text_to_visemes(result["reply"], speech_rate=speech_rate)
+        tts_res = await synthesize_speech(result["reply"], voice_cfg)
+    except Exception as exc:
+        logger.exception("대화 처리 실패 pack=%s", req.pack_id)
+        raise HTTPException(
+            status_code=500,
+            detail=f"대화 응답 생성 중 오류가 발생했습니다({exc.__class__.__name__}: {exc}). 로그를 확인해 주세요.",
+        )
 
     logger.info(
         "chat pack=%s engine=%s emotion=%s latency=%dms tts=%s",
@@ -270,7 +520,10 @@ async def api_emotion(req: EmotionRequest):
 
 @app.post("/api/speak-test")
 async def api_speak_test(req: SpeakTestRequest):
-    pack = get_pack(req.pack_id)
+    try:
+        pack = get_pack(req.pack_id)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
     voice_cfg = pack.get("voice", {})
     visemes = text_to_visemes(req.text, speech_rate=float(voice_cfg.get("rate", 1.05)))
     tts_res = await synthesize_speech(req.text, voice_cfg)

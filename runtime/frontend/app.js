@@ -1,18 +1,39 @@
-const state = { packId: "aki", pack: null, ws: null, renderer: null, textOnly: false };
+const state = {
+  packId: "aki",
+  pack: null,
+  ws: null,
+  renderer: null,
+  textOnly: false,
+  appConfig: null,
+  pendingUpdate: null,
+};
 const $ = (id) => document.getElementById(id);
 
-function flash(id, msg) {
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function flash(id, msg, durationMs = 4500) {
   const el = $(id);
   if (!el) return;
   el.textContent = msg;
-  setTimeout(() => { if (el.textContent === msg) el.textContent = ""; }, 3500);
+  if (durationMs > 0) {
+    setTimeout(() => { if (el.textContent === msg) el.textContent = ""; }, durationMs);
+  }
 }
 
 async function api(url, opts = {}) {
   const res = await fetch(url, opts);
   if (!res.ok) {
-    let detail = res.statusText;
-    try { const j = await res.json(); detail = j.detail || detail; } catch {}
+    let detail = res.statusText || `HTTP ${res.status}`;
+    try {
+      const j = await res.json();
+      detail = j.detail || j.message || detail;
+    } catch {}
     throw new Error(detail);
   }
   return res.json();
@@ -118,6 +139,23 @@ async function loadPacksList() {
   sel.value = state.packId;
 }
 
+async function loadPipelineStatus() {
+  const box = $("pipelineStatusBox");
+  if (!box) return;
+  try {
+    const st = await api(`/api/pipeline/status?pack=${encodeURIComponent(state.packId)}`);
+    const t = st.tools || {};
+    const toolsText = ["node", "pnpm", "uv", "java"]
+      .map((k) => `${k}: ${t[k] ? (t.versions?.[k] || "설치됨") : "미설치"}`)
+      .join(" · ");
+    box.innerHTML =
+      `<strong>외형·리깅 파이프라인:</strong> ${escapeHtml(st.summary)}<br/>` +
+      `<small style="color:var(--muted);">후속 Live2D(.moc3) 도구 — ${escapeHtml(toolsText)}</small>`;
+  } catch (e) {
+    box.textContent = `파이프라인 상태 조회 오류: ${e.message}`;
+  }
+}
+
 async function loadPack(packId) {
   state.packId = packId;
   const pack = await api(`/api/packs/${encodeURIComponent(packId)}`);
@@ -130,10 +168,10 @@ async function loadPack(packId) {
   if (ps.warning) {
     banner.style.display = "block";
     banner.textContent = "⚠️ " + ps.warning;
-    $("partsStatusBox").innerHTML = `<strong>상태:</strong> 기본 벡터 폴백 중<br/>${ps.warning}`;
+    $("partsStatusBox").innerHTML = `<strong>상태:</strong> 기본 벡터 폴백 중<br/>${escapeHtml(ps.warning)}`;
   } else {
     banner.style.display = "none";
-    $("partsStatusBox").innerHTML = `<strong>상태:</strong> 실제 2D 컷팅 파츠 연결됨 (${ps.total_pngs}장 로드 완료)<br/>위치: ${ps.parts_dir}`;
+    $("partsStatusBox").innerHTML = `<strong>상태:</strong> 실제 2D 컷팅 파츠 연결됨 (${escapeHtml(ps.total_pngs)}장 로드 완료)<br/>위치: ${escapeHtml(ps.parts_dir)}`;
   }
 
   const a = pack.appearance || {};
@@ -173,6 +211,83 @@ async function loadPack(packId) {
   $("memory-summary").value = m.summary || "";
   $("chatLog").innerHTML = "";
   (m.history || []).slice(-12).forEach((h) => appendChat(h.role, h.content, h.emotion ? `감정: ${h.emotion}` : ""));
+  await loadPipelineStatus();
+}
+
+async function loadAppConfig() {
+  try {
+    const cfg = await api("/api/app-config");
+    state.appConfig = cfg;
+    const upd = cfg.updater || {};
+    $("upd-enabled").checked = upd.enabled !== false;
+    $("upd-manifestUrl").value = upd.manifest_url || "https://api.github.com/repos/seabar18lom-alt/ai-vtuber-tool/releases/latest";
+    $("upd-tokenEnv").value = upd.token_env || "VTUBER_GITHUB_TOKEN";
+    $("upd-autoApply").checked = Boolean(upd.auto_apply);
+  } catch (e) {
+    flash("updaterStatus", `앱 설정 로드 실패: ${e.message}`, 6000);
+  }
+}
+
+async function checkForUpdates({ silent = false } = {}) {
+  if (!silent) {
+    $("updaterStatus").textContent = "업데이트 확인 중...";
+  }
+  try {
+    const res = await api("/api/updater/check");
+    if (res.has_update) {
+      state.pendingUpdate = res;
+      $("updaterStatus").textContent = res.message;
+      $("applyUpdateBtn").style.display = "inline-block";
+      $("updateBannerText").textContent = `🚀 ${res.message} (character-pack · 설정 · 로그는 보존됩니다)`;
+      $("updateBanner").style.display = "block";
+      if (state.appConfig?.updater?.auto_apply) {
+        await applyPendingUpdate({ skipConfirm: true });
+      }
+    } else {
+      state.pendingUpdate = null;
+      $("applyUpdateBtn").style.display = "none";
+      if (!silent) {
+        $("updaterStatus").textContent = res.message || "현재 최신 버전입니다.";
+      }
+    }
+  } catch (e) {
+    if (!silent) {
+      $("updaterStatus").textContent = `업데이트 확인 오류: ${e.message}`;
+    }
+  }
+}
+
+async function applyPendingUpdate({ skipConfirm = false } = {}) {
+  const targetVer = state.pendingUpdate?.latest_version || "최신 버전";
+  if (!skipConfirm) {
+    const ok = window.confirm(
+      `새 버전 ${targetVer}을(를) 다운로드·SHA-256 검증 후 적용할까요?\n` +
+      `(character-pack, config/app_config.json, logs는 보존됩니다)`
+    );
+    if (!ok) return;
+  }
+  $("updaterStatus").textContent = "업데이트 다운로드 및 SHA-256 검증 중...";
+  $("bannerApplyUpdateBtn").disabled = true;
+  $("applyUpdateBtn").disabled = true;
+  try {
+    const res = await api("/api/updater/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force_check: true }),
+    });
+    $("updaterStatus").textContent = res.message || "업데이트가 적용되었습니다.";
+    $("updateBannerText").textContent = `✅ ${res.message || "업데이트 적용 완료"}`;
+    if (res.requires_exit) {
+      $("bannerApplyUpdateBtn").style.display = "none";
+      $("applyUpdateBtn").style.display = "none";
+    }
+  } catch (e) {
+    $("updaterStatus").textContent = `업데이트 적용 실패: ${e.message}`;
+    $("updateBannerText").textContent = `⚠️ 업데이트 실패: ${e.message}`;
+  } finally {
+    $("bannerApplyUpdateBtn").disabled = false;
+    $("applyUpdateBtn").disabled = false;
+  }
 }
 
 async function sendChat() {
@@ -221,9 +336,30 @@ function initMic() {
 }
 
 async function loadEnvCheck() {
-  const res = await api(`/api/check-env?pack=${encodeURIComponent(state.packId)}`);
-  const rows = res.checks.map((c) => `<div><strong>[${c.status}] ${c.name}:</strong> ${c.detail}</div>`).join("");
-  $("envCheckBox").innerHTML = rows;
+  const box = $("envCheckBox");
+  box.textContent = "환경 점검 실행 중...";
+  try {
+    const res = await api(`/api/check-env?pack=${encodeURIComponent(state.packId)}`);
+    const labelMap = { OK: "정상", WARN: "안내", FAIL: "실패" };
+    const rows = (res.checks || []).map((c) => {
+      const tag = labelMap[c.status] || c.status;
+      let html = `<div style="margin-bottom:4px;"><strong>[${escapeHtml(tag)}] ${escapeHtml(c.name)}:</strong> ${escapeHtml(c.detail)}`;
+      if (c.status !== "OK" && c.cause) {
+        html += `<div style="padding-left:14px;font-size:12px;color:var(--muted);">원인: ${escapeHtml(c.cause)}</div>`;
+      }
+      if (c.status !== "OK" && c.fix) {
+        html += `<div style="padding-left:14px;font-size:12px;color:var(--muted);">해결: ${escapeHtml(c.fix)}</div>`;
+      }
+      html += "</div>";
+      return html;
+    }).join("");
+    const summary = res.ok
+      ? `<div style="margin-top:6px;font-weight:600;color:#4ade80;">종합 결과: 통과 (바로 실행 가능)</div>`
+      : `<div style="margin-top:6px;font-weight:600;color:#f87171;">종합 결과: 실패 항목을 먼저 확인해 주세요.</div>`;
+    box.innerHTML = rows + summary;
+  } catch (e) {
+    box.textContent = `환경 점검 오류: ${e.message}`;
+  }
 }
 
 function bindEvents() {
@@ -235,18 +371,43 @@ function bindEvents() {
       $(`tab-${t.dataset.tab}`).classList.add("active");
     };
   });
-  $("packSelect").onchange = (e) => loadPack(e.target.value);
+  $("packSelect").onchange = async (e) => {
+    try {
+      await loadPack(e.target.value);
+      await loadEnvCheck();
+    } catch (err) {
+      flash("runtimeNotice", `팩 전환 실패: ${err.message}`);
+    }
+  };
   $("copyObsBtn").onclick = async () => {
     const url = `${location.origin}/obs?pack=${encodeURIComponent(state.packId)}`;
-    await navigator.clipboard.writeText(url);
-    $("copyObsBtn").textContent = "복사됨!";
-    setTimeout(() => { $("copyObsBtn").textContent = "OBS 주소 복사"; }, 1800);
+    try {
+      await navigator.clipboard.writeText(url);
+      $("copyObsBtn").textContent = "복사됨!";
+      setTimeout(() => { $("copyObsBtn").textContent = "OBS 주소 복사"; }, 1800);
+    } catch {
+      window.prompt("OBS 브라우저 소스 주소를 복사하세요:", url);
+    }
   };
+  $("topCheckUpdateBtn").onclick = async () => {
+    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x.dataset.tab === "setup"));
+    document.querySelectorAll(".tab-panel").forEach((x) => x.classList.toggle("active", x.id === "tab-setup"));
+    await checkForUpdates({ silent: false });
+  };
+  $("bannerApplyUpdateBtn").onclick = () => applyPendingUpdate({ skipConfirm: false });
+  $("bannerDismissBtn").onclick = () => { $("updateBanner").style.display = "none"; };
+
   document.querySelectorAll("#emotionRow .chip").forEach((btn) => {
-    btn.onclick = () => api("/api/emotion", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pack_id: state.packId, emotion: btn.dataset.emotion }),
-    });
+    btn.onclick = async () => {
+      try {
+        await api("/api/emotion", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pack_id: state.packId, emotion: btn.dataset.emotion }),
+        });
+      } catch (e) {
+        flash("runtimeNotice", `감정 변경 오류: ${e.message}`);
+      }
+    };
   });
   $("sendBtn").onclick = sendChat;
   $("chatInput").onkeydown = (e) => { if (e.key === "Enter") sendChat(); };
@@ -258,93 +419,158 @@ function bindEvents() {
     };
   });
   $("saveAppearanceBtn").onclick = async () => {
-    const data = {
-      ...(state.pack.appearance || {}),
-      eyeSize: Number($("rig-eyeSize").value),
-      mouthSize: Number($("rig-mouthSize").value),
-      headTilt: Number($("rig-headTilt").value),
-      breathAmount: Number($("rig-breathAmount").value),
-      hairSway: Number($("rig-hairSway").value),
-      blinkRate: Number($("rig-blinkRate").value),
-    };
-    state.pack = await api(`/api/packs/${state.packId}/appearance`, {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
-    });
-    flash("appearanceStatus", "외형 저장 및 OBS 동기화 완료!");
+    try {
+      const data = {
+        ...(state.pack.appearance || {}),
+        eyeSize: Number($("rig-eyeSize").value),
+        mouthSize: Number($("rig-mouthSize").value),
+        headTilt: Number($("rig-headTilt").value),
+        breathAmount: Number($("rig-breathAmount").value),
+        hairSway: Number($("rig-hairSway").value),
+        blinkRate: Number($("rig-blinkRate").value),
+      };
+      state.pack = await api(`/api/packs/${encodeURIComponent(state.packId)}/appearance`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+      });
+      flash("appearanceStatus", "외형 저장 및 OBS 동기화 완료!");
+    } catch (e) {
+      flash("appearanceStatus", `저장 실패: ${e.message}`);
+    }
   };
 
   $("voice-rate").oninput = (e) => { $("val-voiceRate").textContent = e.target.value; };
   $("saveVoiceBtn").onclick = async () => {
-    const data = {
-      ...(state.pack.voice || {}),
-      provider: $("voice-provider").value,
-      model: $("voice-model").value.trim(),
-      rate: Number($("voice-rate").value),
-      local_endpoint: $("voice-endpoint").value.trim(),
-    };
-    state.pack = await api(`/api/packs/${state.packId}/voice`, {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
-    });
-    flash("voiceStatus", "목소리 설정 저장 완료!");
+    try {
+      const data = {
+        ...(state.pack.voice || {}),
+        provider: $("voice-provider").value,
+        model: $("voice-model").value.trim(),
+        rate: Number($("voice-rate").value),
+        local_endpoint: $("voice-endpoint").value.trim(),
+      };
+      state.pack = await api(`/api/packs/${encodeURIComponent(state.packId)}/voice`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+      });
+      flash("voiceStatus", "목소리 설정 저장 완료!");
+    } catch (e) {
+      flash("voiceStatus", `저장 실패: ${e.message}`);
+    }
   };
   $("testVoiceBtn").onclick = async () => {
-    const res = await api("/api/speak-test", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pack_id: state.packId, text: $("voiceTestText").value.trim(), emotion: "happy" }),
-    });
-    playSpeakAudio(res);
-    flash("voiceStatus", res.notice || `재생 완료 (${res.tts_provider})`);
+    try {
+      const res = await api("/api/speak-test", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pack_id: state.packId, text: $("voiceTestText").value.trim(), emotion: "happy" }),
+      });
+      playSpeakAudio(res);
+      flash("voiceStatus", res.notice || `재생 완료 (${res.tts_provider})`);
+    } catch (e) {
+      flash("voiceStatus", `음성 테스트 실패: ${e.message}`);
+    }
   };
 
   $("saveCharacterBtn").onclick = async () => {
-    const data = {
-      ...(state.pack.character || {}),
-      display_name: $("char-name").value.trim(),
-      speech_style: $("char-style").value.trim(),
-      persona_prompt: $("char-prompt").value.trim(),
-      safety_rules: $("char-safety").value.trim(),
-      forbidden: $("char-forbidden").value.split(",").map((s) => s.trim()).filter(Boolean),
-    };
-    state.pack = await api(`/api/packs/${state.packId}/character`, {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
-    });
-    await loadPacksList();
-    flash("characterStatus", "성격 설정 저장 완료!");
+    try {
+      const data = {
+        ...(state.pack.character || {}),
+        display_name: $("char-name").value.trim(),
+        speech_style: $("char-style").value.trim(),
+        persona_prompt: $("char-prompt").value.trim(),
+        safety_rules: $("char-safety").value.trim(),
+        forbidden: $("char-forbidden").value.split(",").map((s) => s.trim()).filter(Boolean),
+      };
+      state.pack = await api(`/api/packs/${encodeURIComponent(state.packId)}/character`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+      });
+      await loadPacksList();
+      flash("characterStatus", "성격 설정 저장 완료!");
+    } catch (e) {
+      flash("characterStatus", `저장 실패: ${e.message}`);
+    }
   };
 
   $("checkOllamaBtn").onclick = async () => {
     $("ollamaStatus").textContent = "확인 중...";
-    const res = await api(`/api/ollama-check?url=${encodeURIComponent($("brain-ollamaUrl").value.trim())}`);
-    $("ollamaStatus").textContent = res.connected ? `연결됨 (${res.models.join(", ") || "모델 없음"})` : "미연결 (오프라인 폴백)";
+    try {
+      const res = await api(`/api/ollama-check?url=${encodeURIComponent($("brain-ollamaUrl").value.trim())}`);
+      $("ollamaStatus").textContent = res.connected ? `연결됨 (${res.models.join(", ") || "모델 없음"})` : "미연결 (오프라인 폴백)";
+    } catch (e) {
+      $("ollamaStatus").textContent = `확인 오류: ${e.message}`;
+    }
   };
 
   /** Bug #7: 저장 전 최신 팩을 다시 조회해 stale history/daily_usage 덮어쓰기 방지 */
   $("saveBrainBtn").onclick = async () => {
-    const latest = await api(`/api/packs/${encodeURIComponent(state.packId)}`);
-    const brainData = {
-      ...(latest.brain || {}),
-      provider: $("brain-provider").value,
-      ollama_url: $("brain-ollamaUrl").value.trim(),
-      model: $("brain-model").value.trim(),
-      api_base_url: $("brain-apiBaseUrl").value.trim(),
-      api_model: $("brain-apiModel").value.trim(),
-      api_key: $("brain-apiKey").value.trim(),
-      daily_call_limit: Number($("brain-callLimit").value || 50),
-      daily_cost_limit_usd: Number($("brain-costLimit").value || 0.5),
-      min_interval_sec: Number($("brain-minInterval").value || 2.0),
-    };
-    const memData = {
-      ...(latest.memory || {}),
-      summary: $("memory-summary").value.trim(),
-    };
-    await api(`/api/packs/${state.packId}/brain`, {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(brainData),
-    });
-    state.pack = await api(`/api/packs/${state.packId}/memory`, {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(memData),
-    });
-    flash("brainStatus", "두뇌 및 기억 저장 완료! (기존 대화 기록·사용량 보존됨)");
+    try {
+      const latest = await api(`/api/packs/${encodeURIComponent(state.packId)}`);
+      const brainData = {
+        ...(latest.brain || {}),
+        provider: $("brain-provider").value,
+        ollama_url: $("brain-ollamaUrl").value.trim(),
+        model: $("brain-model").value.trim(),
+        api_base_url: $("brain-apiBaseUrl").value.trim(),
+        api_model: $("brain-apiModel").value.trim(),
+        api_key: $("brain-apiKey").value.trim(),
+        daily_call_limit: Number($("brain-callLimit").value || 50),
+        daily_cost_limit_usd: Number($("brain-costLimit").value || 0.5),
+        min_interval_sec: Number($("brain-minInterval").value || 2.0),
+      };
+      const memData = {
+        ...(latest.memory || {}),
+        summary: $("memory-summary").value.trim(),
+      };
+      await api(`/api/packs/${encodeURIComponent(state.packId)}/brain`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(brainData),
+      });
+      state.pack = await api(`/api/packs/${encodeURIComponent(state.packId)}/memory`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(memData),
+      });
+      flash("brainStatus", "두뇌 및 기억 저장 완료! (기존 대화 기록·사용량 보존됨)");
+    } catch (e) {
+      flash("brainStatus", `저장 실패: ${e.message}`);
+    }
   };
+
+  $("recheckEnvBtn").onclick = loadEnvCheck;
+  $("viewLogsBtn").onclick = async () => {
+    const box = $("recentLogBox");
+    if (box.style.display === "block") {
+      box.style.display = "none";
+      return;
+    }
+    try {
+      const res = await api("/api/logs/recent?lines=60");
+      box.textContent = res.log_file
+        ? `[로그 파일: ${res.log_file}]\n` + (res.lines || []).join("\n")
+        : "저장된 로그 파일이 아직 없습니다.";
+      box.style.display = "block";
+    } catch (e) {
+      flash("setupStatus", `로그 조회 실패: ${e.message}`);
+    }
+  };
+
+  $("saveUpdaterBtn").onclick = async () => {
+    try {
+      const saved = await api("/api/app-config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          updater: {
+            enabled: $("upd-enabled").checked,
+            manifest_url: $("upd-manifestUrl").value.trim(),
+            token_env: $("upd-tokenEnv").value.trim() || "VTUBER_GITHUB_TOKEN",
+            auto_apply: $("upd-autoApply").checked,
+          },
+        }),
+      });
+      state.appConfig = saved;
+      flash("updaterStatus", "업데이트 설정을 저장하고 즉시 반영했습니다!");
+    } catch (e) {
+      flash("updaterStatus", `설정 저장 실패: ${e.message}`);
+    }
+  };
+  $("checkUpdateBtn").onclick = () => checkForUpdates({ silent: false });
+  $("applyUpdateBtn").onclick = () => applyPendingUpdate({ skipConfirm: false });
 
   $("createPackBtn").onclick = async () => {
     const id = $("newPackId").value.trim();
@@ -364,16 +590,28 @@ function bindEvents() {
 }
 
 async function init() {
-  const params = new URLSearchParams(location.search);
-  const health = await api("/api/health");
-  state.packId = params.get("pack") || health.default_pack || "aki";
-  state.textOnly = params.get("text") === "1" || health.text_only;
-  state.renderer = new window.AvatarRenderer($("avatarCanvas"));
-  bindEvents();
-  initMic();
-  connectWS();
-  await loadPacksList();
-  await loadPack(state.packId);
-  await loadEnvCheck();
+  try {
+    const params = new URLSearchParams(location.search);
+    const health = await api("/api/health");
+    if (health.version) {
+      $("appVersionBadge").textContent = `v${health.version}`;
+      document.title = `AI 버튜버 제작 툴 v${health.version}`;
+    }
+    state.packId = params.get("pack") || health.default_pack || "aki";
+    state.textOnly = params.get("text") === "1" || health.text_only;
+    state.renderer = new window.AvatarRenderer($("avatarCanvas"));
+    bindEvents();
+    initMic();
+    connectWS();
+    await loadAppConfig();
+    await loadPacksList();
+    await loadPack(state.packId);
+    await loadEnvCheck();
+    if (state.appConfig?.updater?.enabled) {
+      checkForUpdates({ silent: true });
+    }
+  } catch (e) {
+    flash("runtimeNotice", `초기화 오류: ${e.message}`, 0);
+  }
 }
 init();

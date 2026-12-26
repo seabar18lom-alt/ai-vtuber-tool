@@ -150,6 +150,10 @@ async def generate_reply(user_text: str, pack: Dict[str, Any], force_no_api: boo
                     usage["estimated_cost_usd"] = round(usage["estimated_cost_usd"] + est_cost_per_call, 4)
                     _LAST_API_CALL_TS[pack_id] = now_ts
                     used_engine = f"api:{model}"
+            except httpx.TimeoutException:
+                fallback_notice = "외부 API 응답 시간 초과로 로컬 모드로 자동 전환했습니다."
+            except httpx.HTTPStatusError as exc:
+                fallback_notice = f"외부 API HTTP 오류({exc.response.status_code})로 로컬 모드로 자동 전환했습니다."
             except Exception as exc:
                 fallback_notice = f"API 호출 실패({exc.__class__.__name__})로 로컬 모드로 자동 전환했습니다."
 
@@ -171,6 +175,12 @@ async def generate_reply(user_text: str, pack: Dict[str, Any], force_no_api: boo
                 data = resp.json()
                 raw_reply = data.get("message", {}).get("content", "")
                 used_engine = f"ollama:{ollama_model}"
+        except httpx.TimeoutException:
+            if not fallback_notice:
+                fallback_notice = (
+                    f"로컬 Ollama({ollama_model}) 응답 시간 초과 — 모델 로딩 중일 수 있습니다. "
+                    "(오프라인 응답으로 대체)"
+                )
         except httpx.HTTPStatusError as exc:
             if not fallback_notice:
                 if exc.response.status_code == 404:

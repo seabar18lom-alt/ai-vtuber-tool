@@ -15,6 +15,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
 from check_env import print_korean_report, run_checks  # noqa: E402
+from runtime.paths import APP_VERSION, load_app_config  # noqa: E402
 
 LOGS_DIR = ROOT_DIR / "logs"
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
@@ -38,12 +39,16 @@ def _wait_health_and_open(health_url: str, open_url: str, timeout_sec: float = 1
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="AI 버튜버 제작 툴 v1.1 실행기")
+    app_cfg = load_app_config(ROOT_DIR)
+    default_pack = str(app_cfg.get("default_pack") or "aki")
+    default_port = int(app_cfg.get("port") or 8765)
+
+    parser = argparse.ArgumentParser(description=f"AI 버튜버 제작 툴 v{APP_VERSION} 실행기")
     parser.add_argument("--check-only", action="store_true", help="환경 점검만 수행하고 종료")
     parser.add_argument("--text", action="store_true", help="마이크 없이 텍스트 모드로 시작")
     parser.add_argument("--no-api", action="store_true", help="API 호출을 완전히 끄고 로컬/오프라인만 사용")
-    parser.add_argument("--pack", default="aki", help="기본 캐릭터 팩 ID (기본: aki)")
-    parser.add_argument("--port", type=int, default=8765, help="로컬 서버 포트 (기본: 8765)")
+    parser.add_argument("--pack", default=default_pack, help=f"기본 캐릭터 팩 ID (기본: {default_pack})")
+    parser.add_argument("--port", type=int, default=default_port, help=f"로컬 서버 포트 (기본: {default_port})")
     parser.add_argument("--no-browser", action="store_true", help="브라우저 자동 열기 비활성화")
     args = parser.parse_args()
 
@@ -77,7 +82,7 @@ def main() -> int:
     base = f"http://127.0.0.1:{args.port}"
     url = f"{base}/?pack={args.pack}" + ("&text=1" if args.text else "")
 
-    print(f"\n[시작] AI 버튜버 제작 툴 v1.1 서버를 엽니다: {url}", flush=True)
+    print(f"\n[시작] AI 버튜버 제작 툴 v{APP_VERSION} 서버를 엽니다: {url}", flush=True)
     print(f"       OBS 브라우저 소스 주소: {base}/obs?pack={args.pack}", flush=True)
     print("       종료하려면 이 창에서 Ctrl+C를 누르세요.\n", flush=True)
 

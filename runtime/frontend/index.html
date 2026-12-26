@@ -3,22 +3,28 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI 버튜버 제작 툴 v1.1</title>
+  <title>AI 버튜버 제작 툴 v2.0.0</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-dot"></span>
-      <span>AI 버튜버 제작 툴 <small style="color:#98a2b8;font-weight:500;">v1.1</small></span>
+      <span>AI 버튜버 제작 툴 <small id="appVersionBadge" style="color:#98a2b8;font-weight:500;">v2.0.0</small></span>
     </div>
     <div class="top-actions">
       <select id="packSelect" style="width:auto;min-width:150px;"></select>
       <span id="wsBadge" class="badge">연결 중...</span>
+      <button id="topCheckUpdateBtn" class="btn small">업데이트 확인</button>
       <button id="copyObsBtn" class="btn small primary">OBS 주소 복사</button>
     </div>
   </header>
 
+  <div id="updateBanner" class="banner-warn" style="display:none;background:#1e3a5f;color:#e8f1ff;border-bottom:1px solid #3b82f6;">
+    <span id="updateBannerText"></span>
+    <button id="bannerApplyUpdateBtn" class="btn small primary" style="margin-left:10px;">지금 업데이트</button>
+    <button id="bannerDismissBtn" class="btn small" style="margin-left:6px;">닫기</button>
+  </div>
   <div id="partsWarningBanner" class="banner-warn"></div>
 
   <nav class="tabs">
@@ -27,7 +33,7 @@
     <button class="tab" data-tab="voice">3. 목소리 작업실</button>
     <button class="tab" data-tab="character">4. 성격 작업실</button>
     <button class="tab" data-tab="brain">5. 두뇌 & 비용 보호</button>
-    <button class="tab" data-tab="setup">6. 환경 점검 & 팩 관리</button>
+    <button class="tab" data-tab="setup">6. 환경 점검 & 업데이트</button>
   </nav>
 
   <main class="workspace">
@@ -68,6 +74,7 @@
       <div class="tab-panel" id="tab-appearance">
         <h2>외형 작업실 (파츠 연결 & 간편 리깅)</h2>
         <div id="partsStatusBox" class="info-box">파츠 상태 확인 중...</div>
+        <div id="pipelineStatusBox" class="info-box" style="margin-top:8px;">파이프라인 상태 확인 중...</div>
         <div class="grid-2">
           <div class="field"><label>눈 크기 <span id="val-eyeSize">1.0</span></label><input id="rig-eyeSize" type="range" min="0.7" max="1.35" step="0.05" /></div>
           <div class="field"><label>입 크기 <span id="val-mouthSize">1.0</span></label><input id="rig-mouthSize" type="range" min="0.7" max="1.4" step="0.05" /></div>
@@ -154,8 +161,44 @@
       </div>
 
       <div class="tab-panel" id="tab-setup">
-        <h2>환경 점검 & 캐릭터 팩 관리</h2>
+        <h2>환경 점검 & 자동 업데이트 & 팩 관리</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <button id="recheckEnvBtn" class="btn small primary">환경 다시 점검</button>
+          <button id="viewLogsBtn" class="btn small">최근 실행 로그 보기</button>
+        </div>
         <div id="envCheckBox" class="info-box">환경 점검 불러오는 중...</div>
+        <pre id="recentLogBox" class="info-box" style="display:none;max-height:180px;overflow:auto;font-size:11.5px;white-space:pre-wrap;margin-top:8px;"></pre>
+
+        <h3>자동 업데이트 설정 (SHA-256 검증 필수)</h3>
+        <div class="field">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+            <input id="upd-enabled" type="checkbox" style="width:auto;" />
+            시작 시 자동 업데이트 확인 (enabled)
+          </label>
+        </div>
+        <div class="field">
+          <label>업데이트 URL (manifest_url)</label>
+          <input id="upd-manifestUrl" type="text" placeholder="https://api.github.com/repos/seabar18lom-alt/ai-vtuber-tool/releases/latest" />
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label>토큰 환경 변수명 (Private 저장소용 · 값은 환경변수로만 설정)</label>
+            <input id="upd-tokenEnv" type="text" placeholder="VTUBER_GITHUB_TOKEN" />
+          </div>
+          <div class="field" style="display:flex;align-items:flex-end;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input id="upd-autoApply" type="checkbox" style="width:auto;" />
+              새 버전 발견 시 묻지 않고 자동 적용 (auto_apply)
+            </label>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="saveUpdaterBtn" class="btn primary">업데이트 설정 저장</button>
+          <button id="checkUpdateBtn" class="btn">업데이트 확인</button>
+          <button id="applyUpdateBtn" class="btn accent2" style="display:none;">지금 업데이트 적용</button>
+        </div>
+        <div id="updaterStatus" class="status-line"></div>
+
         <h3>새 캐릭터 팩 만들기</h3>
         <div class="grid-2">
           <div class="field"><label>새 팩 ID (영문 소문자·숫자)</label><input id="newPackId" type="text" placeholder="예: haru" /></div>

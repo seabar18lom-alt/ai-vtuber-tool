@@ -1,10 +1,17 @@
-name: Build Windows Single EXE (Console-Free)
+name: Build & Release Windows Single EXE (Console-Free)
 
 on:
   workflow_dispatch:
   push:
     tags:
       - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-windows-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build-windows:
@@ -19,27 +26,143 @@ jobs:
           python-version: "3.11.9"
 
       - name: Install core and GUI packaging dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt -r requirements-gui.txt
-
-      - name: Run smoke tests before packaging
-        run: python tests/test_smoke.py
-
-      - name: Build console-free AI-VTuber-Tool.exe
-        run: pyinstaller --clean build_exe.spec
-
-      - name: Assemble release folder (exe + external character-pack template)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path release_pkg
-          Copy-Item dist/AI-VTuber-Tool.exe release_pkg/
-          Copy-Item -Recurse character-pack release_pkg/character-pack
-          Copy-Item README.md, TEST_CHECKLIST_5MIN.md, CREDITS.md release_pkg/
-          Compress-Archive -Path release_pkg/* -DestinationPath AI-VTuber-Tool-Windows.zip -Force
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-gui.txt
 
-      - name: Upload Windows EXE artifact
+      - name: Run full unit tests and smoke tests
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -v
+          python tests/test_smoke.py
+
+      - name: Build console-free AI-VTuber-Tool.exe
+        shell: pwsh
+        run: python -m PyInstaller --noconfirm --clean build_exe.spec
+
+      - name: Verify AI-VTuber-Tool.exe exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "dist/AI-VTuber-Tool.exe")) { throw "dist/AI-VTuber-Tool.exe was not built" }
+          Get-Item "dist/AI-VTuber-Tool.exe" | Format-List Name, Length, FullName
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^v') {
+            $version = $env:GITHUB_REF_NAME.Substring(1)
+          } else {
+            $version = (python -c "from runtime.paths import APP_VERSION; print(APP_VERSION)").Trim()
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "VERSION=$version"
+
+      - name: Package release zip + SHA-256
+        shell: pwsh
+        run: |
+          $version = "${{ steps.ver.outputs.version }}"
+          $root = Join-Path $env:RUNNER_TEMP "vtuber-release"
+          if (Test-Path $root) { Remove-Item -Recurse -Force $root }
+          $stage = Join-Path $root "ai-vtuber-tool"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+          Copy-Item -LiteralPath "dist/AI-VTuber-Tool.exe" -Destination (Join-Path $stage "AI-VTuber-Tool.exe") -Force
+          Copy-Item -Recurse -Force -LiteralPath "character-pack" -Destination (Join-Path $stage "character-pack")
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage "config") | Out-Null
+          Copy-Item -LiteralPath "config/default_config.json" -Destination (Join-Path $stage "config/default_config.json") -Force
+          Copy-Item -LiteralPath "config/live2d_pipeline.json" -Destination (Join-Path $stage "config/live2d_pipeline.json") -Force
+          Copy-Item -LiteralPath "check_env.py" -Destination (Join-Path $stage "check_env.py") -Force
+          foreach ($doc in @("README.md", "TEST_CHECKLIST_5MIN.md", "CREDITS.md", "CHANGELOG_v$version.md")) {
+            if (Test-Path $doc) {
+              Copy-Item -LiteralPath $doc -Destination (Join-Path $stage $doc) -Force
+            }
+          }
+
+          $dirty = Get-ChildItem -Path $stage -Recurse -Force | Where-Object {
+            $_.Name -in @("__pycache__", ".venv", ".git", ".env", "secrets.json", "app_config.json") -or $_.Extension -in @(".pyc", ".pyo")
+          }
+          if ($dirty) { throw ("Unexpected files in release stage: " + (($dirty | ForEach-Object { $_.FullName }) -join ", ")) }
+
+          $py = @'
+          import hashlib, sys, zipfile
+          from pathlib import Path
+
+          version = sys.argv[1]
+          stage = Path(sys.argv[2])
+          out_zip = Path(f"ai-vtuber-tool-{version}.zip")
+          out_sha = Path(f"ai-vtuber-tool-{version}.zip.sha256")
+          if out_zip.exists():
+              out_zip.unlink()
+
+          count = 0
+          with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+              for p in sorted(stage.rglob("*")):
+                  if p.is_file():
+                      rel = p.relative_to(stage).as_posix()
+                      zf.write(p, f"ai-vtuber-tool/{rel}")
+                      count += 1
+
+          h = hashlib.sha256()
+          with out_zip.open("rb") as f:
+              for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                  h.update(chunk)
+          digest = h.hexdigest()
+          out_sha.write_text(f"{digest}  {out_zip.name}\n", encoding="utf-8")
+
+          with zipfile.ZipFile(out_zip) as zf:
+              names = zf.namelist()
+          assert all(n.startswith("ai-vtuber-tool/") for n in names), names[:5]
+          assert any(n == "ai-vtuber-tool/AI-VTuber-Tool.exe" for n in names), "AI-VTuber-Tool.exe missing from zip"
+          assert any(n == "ai-vtuber-tool/character-pack/aki/character.json" for n in names), "character-pack missing"
+          assert any(n == "ai-vtuber-tool/config/default_config.json" for n in names), "default_config.json missing"
+          assert not any("__pycache__" in n or n.endswith(".pyc") or n.endswith("app_config.json") for n in names), "dirty entry in zip"
+
+          print(f"PACKAGED_FILES={count}")
+          print(f"ZIP_NAME={out_zip.name}")
+          print(f"SHA256={digest}")
+          '@
+          Set-Content -Path "package_release.py" -Value $py -Encoding utf8
+          python package_release.py $version $stage
+          Get-Item "ai-vtuber-tool-$version.zip", "ai-vtuber-tool-$version.zip.sha256" | Format-List Name, Length
+
+      - name: Build release body (includes sha256 <HEX>)
+        shell: pwsh
+        run: |
+          $version = "${{ steps.ver.outputs.version }}"
+          $sha = (Get-Content "ai-vtuber-tool-$version.zip.sha256" -Raw).Trim().Split(" ")[0]
+          $lines = @()
+          $lines += "## ai-vtuber-tool v$version - Windows build"
+          $lines += ""
+          $lines += "- Asset: ai-vtuber-tool-$version.zip (AI-VTuber-Tool.exe + external character-pack & config)"
+          $lines += "- SHA-256: sha256: $sha"
+          $lines += ""
+          $changelog = "CHANGELOG_v$version.md"
+          if (Test-Path $changelog) {
+            $lines += (Get-Content $changelog -Raw -Encoding utf8)
+          }
+          $lines | Set-Content -Path "release_body.md" -Encoding utf8
+          Get-Content "release_body.md" -Encoding utf8 | Select-Object -First 10
+
+      - name: Upload Windows EXE release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AI-VTuber-Tool-Windows
-          path: AI-VTuber-Tool-Windows.zip
+          name: ai-vtuber-tool-${{ steps.ver.outputs.version }}-windows
+          path: |
+            ai-vtuber-tool-${{ steps.ver.outputs.version }}.zip
+            ai-vtuber-tool-${{ steps.ver.outputs.version }}.zip.sha256
+
+      - name: Publish GitHub Release v${{ steps.ver.outputs.version }}
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: ai-vtuber-tool v${{ steps.ver.outputs.version }}
+          body_path: release_body.md
+          fail_on_unmatched_files: true
+          files: |
+            ai-vtuber-tool-${{ steps.ver.outputs.version }}.zip
+            ai-vtuber-tool-${{ steps.ver.outputs.version }}.zip.sha256
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

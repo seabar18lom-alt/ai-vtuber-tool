@@ -1,8 +1,17 @@
 {
+  "version": "2.0.0",
   "host": "127.0.0.1",
   "port": 8765,
   "default_pack": "aki",
   "open_browser": true,
   "log_dir": "logs",
-  "note": "API 키는 이 파일에 적지 말고 환경변수(VTUBER_API_KEY) 또는 캐릭터 팩 설정을 사용하세요."
+  "updater": {
+    "enabled": true,
+    "manifest_url": "https://api.github.com/repos/seabar18lom-alt/ai-vtuber-tool/releases/latest",
+    "auto_apply": false,
+    "token_env": "VTUBER_GITHUB_TOKEN",
+    "timeout_sec": 10,
+    "backup_dir": ".backup_prev"
+  },
+  "note": "API 키 및 GitHub 토큰은 이 파일에 적지 말고 환경변수(VTUBER_API_KEY, VTUBER_GITHUB_TOKEN)로만 지정하세요."
 }

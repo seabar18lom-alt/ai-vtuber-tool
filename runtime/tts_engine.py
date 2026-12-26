@@ -8,11 +8,9 @@ from typing import Any, Dict
 
 import httpx
 
-if getattr(sys, "frozen", False):
-    # Keep the TTS cache next to the exe (not inside the temp _MEIPASS folder).
-    ROOT_DIR = Path(sys.executable).resolve().parent
-else:
-    ROOT_DIR = Path(__file__).resolve().parent.parent
+from runtime.paths import resolve_app_dir
+
+ROOT_DIR = resolve_app_dir()
 AUDIO_CACHE = ROOT_DIR / "logs" / "tts_cache"
 AUDIO_CACHE.mkdir(parents=True, exist_ok=True)
 logger = logging.getLogger("vtuber.tts")
@@ -92,18 +90,43 @@ async def synthesize_speech(text: str, voice_cfg: Dict[str, Any]) -> Dict[str, A
 
     if provider in {"melotts", "gptsovits"}:
         endpoint = (voice_cfg.get("local_endpoint") or "http://127.0.0.1:9880").rstrip("/")
-        key = hashlib.sha256(f"{provider}:{text}".encode("utf-8")).hexdigest()[:16]
+        rate = float(voice_cfg.get("rate", 1.0))
+        ref_audio = str(voice_cfg.get("ref_audio_path") or "").strip()
+        key = hashlib.sha256(f"{provider}:{rate:.2f}:{ref_audio}:{text}".encode("utf-8")).hexdigest()[:16]
         out_path = AUDIO_CACHE / f"{provider}_{key}.wav"
         tmp_path = AUDIO_CACHE / f"{provider}_{key}.wav.part"
+
+        if _is_valid_cache_file(out_path):
+            return {
+                "provider": provider,
+                "audio_url": f"/api/audio/{out_path.name}",
+                "fallback_browser": False,
+                "note": "",
+            }
+
+        if provider == "gptsovits" and ref_audio:
+            payload: Dict[str, Any] = {
+                "text": text,
+                "text_lang": str(voice_cfg.get("text_lang") or "ko"),
+                "ref_audio_path": ref_audio,
+                "prompt_text": str(voice_cfg.get("prompt_text") or ""),
+                "prompt_lang": str(voice_cfg.get("prompt_lang") or "ko"),
+                "text_split_method": str(voice_cfg.get("text_split_method") or "cut1"),
+                "speed_factor": rate,
+                "media_type": "wav",
+            }
+        else:
+            payload = {"text": text, "language": "KR", "speed": rate}
+
         try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.post(
-                    f"{endpoint}/tts",
-                    json={"text": text, "language": "KR", "speed": float(voice_cfg.get("rate", 1.0))},
-                )
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.post(f"{endpoint}/tts", json=payload)
                 resp.raise_for_status()
+                ctype = (resp.headers.get("content-type") or "").lower()
                 if not resp.content:
-                    raise RuntimeError("Local TTS returned empty audio")
+                    raise RuntimeError("로컬 TTS가 빈 오디오를 반환했습니다.")
+                if "json" in ctype or resp.content.lstrip()[:1] in (b"{", b"["):
+                    raise RuntimeError("로컬 TTS가 오디오 대신 JSON 오류를 반환했습니다.")
                 tmp_path.write_bytes(resp.content)
                 os.replace(str(tmp_path), str(out_path))
                 return {
@@ -119,7 +142,7 @@ async def synthesize_speech(text: str, voice_cfg: Dict[str, Any]) -> Dict[str, A
                 "provider": "browser-fallback",
                 "audio_url": None,
                 "fallback_browser": True,
-                "note": f"로컬 {provider} 미연결 → 브라우저 한국어 음성으로 재생",
+                "note": f"로컬 {provider} 미연결/오류({exc.__class__.__name__}) → 브라우저 한국어 음성으로 재생",
             }
 
     return {"provider": "browser-fallback", "audio_url": None, "fallback_browser": True, "note": ""}

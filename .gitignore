@@ -1,9 +1,13 @@
-# --- Secrets / local env ---
+# --- Secrets / local env / user config ---
 .env
 .env.*
 *.env
 !.env.example
 secrets.json
+config/app_config.json
+.backup_prev/
+.update_staging/
+updater.bat
 
 # --- Python ---
 __pycache__/
@@ -27,6 +31,8 @@ build/
 dist/
 *.exe
 AI-VTuber-Tool-Windows.zip
+ai-vtuber-tool-*.zip
+ai-vtuber-tool-*.zip.sha256
 release_pkg/
 *.spec.bak
 

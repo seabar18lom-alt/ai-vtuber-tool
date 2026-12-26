@@ -9,12 +9,9 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List
 
-if getattr(sys, "frozen", False):
-    # PyInstaller single-file exe: __file__ points inside the temp _MEIPASS folder,
-    # so the external character-pack/ must be resolved next to AI-VTuber-Tool.exe.
-    ROOT_DIR = Path(sys.executable).resolve().parent
-else:
-    ROOT_DIR = Path(__file__).resolve().parent.parent
+from runtime.paths import resolve_app_dir
+
+ROOT_DIR = resolve_app_dir()
 PACKS_DIR = ROOT_DIR / "character-pack"
 PACKS_DIR.mkdir(parents=True, exist_ok=True)
 logger = logging.getLogger("vtuber.pack")
