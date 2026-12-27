@@ -1,4 +1,4 @@
-"""AI 버튜버 제작 툴 v2.3.0 — 공용 경로·버전·앱 설정·파일 로깅 유틸리티.
+"""AI 버튜버 제작 툴 v2.3.1 — 공용 경로·버전·앱 설정·파일 로깅 유틸리티.
 
 설계 원칙:
 - PyInstaller 단일 `.exe`(`sys.frozen`)와 일반 Python 소스 실행에서 외부 데이터 폴더(`character-pack/`, `logs/`, `config/app_config.json`)를 일관되게 해석한다.
@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.3.1"
 CREATE_NO_WINDOW = 0x08000000
 DEFAULT_UPDATER_MANIFEST_URL = "https://api.github.com/repos/seabar18lom-alt/ai-vtuber-tool/releases/latest"
 DEFAULT_UPDATER_TOKEN_ENV = "VTUBER_GITHUB_TOKEN"

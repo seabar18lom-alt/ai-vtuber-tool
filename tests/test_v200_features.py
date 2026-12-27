@@ -94,14 +94,14 @@ def _make_release_zip(zip_path: Path, extra_files: dict[str, bytes] | None = Non
 
 class TestV200VersionConfigAndPaths(unittest.TestCase):
     def test_version_and_default_config_contract(self):
-        self.assertEqual(APP_VERSION, "2.3.0")
+        self.assertEqual(APP_VERSION, "2.3.1")
         default_cfg = json.loads((ROOT_DIR / "config" / "default_config.json").read_text(encoding="utf-8"))
-        self.assertEqual(default_cfg["version"], "2.3.0")
+        self.assertEqual(default_cfg["version"], "2.3.1")
         self.assertTrue(default_cfg["updater"]["enabled"])
         self.assertEqual(default_cfg["updater"]["manifest_url"], DEFAULT_UPDATER_MANIFEST_URL)
         self.assertFalse(default_cfg["updater"]["auto_apply"])
         self.assertEqual(default_cfg["updater"]["token_env"], "VTUBER_GITHUB_TOKEN")
-        self.assertTrue((ROOT_DIR / "CHANGELOG_v2.3.0.md").exists())
+        self.assertTrue((ROOT_DIR / "CHANGELOG_v2.3.1.md").exists())
 
     def test_save_and_load_app_config_strips_raw_secrets(self):
         with tempfile.TemporaryDirectory() as td:
@@ -421,7 +421,7 @@ class TestV200UpdaterEndToEnd(unittest.TestCase):
 class TestV200EnvCheckAndServerAPI(unittest.TestCase):
     def test_check_env_includes_gpu_cuda_ffmpeg_and_updater_channel(self):
         res = run_checks(pack_id="aki", port=8765, ignore_port_in_use=True, check_remote_updater=False)
-        self.assertEqual(res["version"], "2.3.0")
+        self.assertEqual(res["version"], "2.3.1")
         names = {c["name"] for c in res["checks"]}
         for expected in ("Python 버전", "필수 패키지", "GPU / CUDA (선택)", "FFmpeg", "업데이트 채널"):
             self.assertIn(expected, names)
@@ -447,7 +447,7 @@ class TestV200EnvCheckAndServerAPI(unittest.TestCase):
         client = TestClient(app)
         h = client.get("/api/health")
         self.assertEqual(h.status_code, 200)
-        self.assertEqual(h.json()["version"], "2.3.0")
+        self.assertEqual(h.json()["version"], "2.3.1")
 
         p = client.get("/api/pipeline/status?pack=aki")
         self.assertEqual(p.status_code, 200)

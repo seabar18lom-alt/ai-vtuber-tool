@@ -1,9 +1,11 @@
-"""콘솔 창 없는 Windows 네이티브 데스크톱 앱 진입점 (pywebview 멀티 윈도우 + 백그라운드 uvicorn, v2.2.0).
+"""콘솔 창 없는 Windows 네이티브 데스크톱 앱 진입점 (pywebview 멀티 윈도우 + 백그라운드 uvicorn, v2.3.1).
 
 - 검은 CMD 창 없이 바로 데스크톱 홈 런처로 열립니다.
 - `생성 공간` 클릭 시 `pywebview` 멀티 윈도우(별도 팝업 창)로 생성 스튜디오를 엽니다.
 - CLI 인수 `--preset <id>`, `--minimized`, `--pack <id>`를 지원해 Windows 시작 시 자동 실행과 연동됩니다.
 - 무거운 Ollama 및 음성 모델과 character-pack/, agent-presets/는 .exe 밖에서 관리합니다.
+- v2.3.1: PyInstaller 무콘솔(`console=False`) exe에서 `sys.stdout`/`sys.stderr`가 `None`이 되어
+  uvicorn 기본 로깅 포매터(`isatty()`)가 죽던 오류를 막습니다(`_ensure_std_streams()` + `log_config=None`).
 """
 from __future__ import annotations
 
@@ -71,6 +73,20 @@ def _wait_ready(url: str, timeout_sec: float = 15.0) -> bool:
     return False
 
 
+def _ensure_std_streams() -> None:
+    """무콘솔(`console=False`) exe에서 None이 되는 stdout/stderr를 안전한 devnull 스트림으로 보정한다.
+
+    Windows PyInstaller `--noconsole` 빌드에서는 sys.stdout/sys.stderr가 None이라
+    `stream.isatty()`나 `.write()`를 호출하는 서드파티 라이브러리가 죽을 수 있다.
+    """
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name, None) is None:
+            try:
+                setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+            except Exception:
+                pass
+
+
 def _show_fatal_error_korean(title: str, message: str) -> None:
     if sys.platform == "win32":
         try:
@@ -118,6 +134,7 @@ class _DesktopWindowBridge:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    _ensure_std_streams()
     log_path = setup_file_logging("gui", base_dir=APP_DIR)
     logger = logging.getLogger("vtuber.gui")
 
@@ -155,7 +172,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         import uvicorn
         from runtime.server import app, set_shutdown_callback
 
-        config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+        # log_config=None: uvicorn 기본 LOGGING_CONFIG(DefaultFormatter → sys.stderr.isatty())를 쓰지 않고
+        # setup_file_logging()이 구성한 루트 파일 로거를 그대로 사용한다.
+        config = uvicorn.Config(
+            app,
+            host="127.0.0.1",
+            port=port,
+            log_level="warning",
+            log_config=None,
+            access_log=False,
+        )
         server = uvicorn.Server(config)
         srv_thread = threading.Thread(target=server.run, daemon=True)
         srv_thread.start()

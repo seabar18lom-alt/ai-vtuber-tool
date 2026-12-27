@@ -1476,7 +1476,7 @@ async function init() {
 
     const initView = params.get("view") || (params.get("preset") || health.startup_preset ? "run" : "home");
     if (initView === "studio") {
-      document.title = `생성 스튜디오 — AI 버튜버 제작 툴 v${health.version || "2.3.0"}`;
+      document.title = `생성 스튜디오 — AI 버튜버 제작 툴 v${health.version || "2.3.1"}`;
       showView("studio");
       showStudioTab(params.get("tab") || "appearance");
     } else {
