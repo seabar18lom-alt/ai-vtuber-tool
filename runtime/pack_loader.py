@@ -28,6 +28,10 @@ AKI_CUT_EXPECTED = [
     "common-hair/01_05.png",
 ]
 
+# v2.4.0: 렌더러(AvatarRenderer)가 2D 컷 파츠를 그리려면 반드시 있어야 하는 rigging.json 매핑 슬롯.
+CORE_RENDER_SLOTS = ("head_base", "eyes_open", "eyes_closed", "mouth_X", "hair_front", "hair_back")
+NESTED_CUT_ROOT_NAMES = ("aki-live2d-parts-cut-common", "aki-live2d-parts-cut")
+
 
 def safe_pack_id(name: str) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9_-]", "", (name or "").lower())
@@ -59,29 +63,65 @@ def sanitize_pack_for_client(pack: Dict[str, Any]) -> Dict[str, Any]:
     return cloned
 
 
-def inspect_appearance_parts(pack_id: str) -> Dict[str, Any]:
-    """Bug #9: aki-live2d-parts-cut-all.zip (aki-live2d-parts-cut/)과 common.zip 모두 지원, _preview 제외."""
+def _is_within(child: Path, parent: Path) -> bool:
+    try:
+        child.resolve().relative_to(parent.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def inspect_appearance_parts(pack_id: str, base_dir: Path | None = None) -> Dict[str, Any]:
+    """캐릭터 팩의 2D 컷 파츠 PNG를 수집하고 렌더 가능 여부를 판정한다.
+
+    - Bug #9 호환: `parts/aki-live2d-parts-cut-common/`·`parts/aki-live2d-parts-cut/` 중첩 폴더를 인식한다(`_preview` 제외).
+    - v2.4.0: 그 밖의 `parts/` 하위 폴더(자동 분할 `parts/auto/...`, 자동 배치 `parts/imported/...`)도 함께 수집하고,
+      `rigging.json` 의 `cut_parts_mapping` 핵심 슬롯(CORE_RENDER_SLOTS)이 모두 존재할 때 `has_cut_pack=True` 로 판정한다.
+    """
     pid = safe_pack_id(pack_id)
-    app_dir = PACKS_DIR / pid / "appearance"
+    packs_root = (Path(base_dir).resolve() / "character-pack") if base_dir else PACKS_DIR
+    app_dir = packs_root / pid / "appearance"
     parts_dir = app_dir / "parts"
 
-    effective_root = parts_dir
-    for folder_name in ("aki-live2d-parts-cut-common", "aki-live2d-parts-cut"):
+    nested_root = None
+    for folder_name in NESTED_CUT_ROOT_NAMES:
         cand = parts_dir / folder_name
         if cand.exists() and (cand / "common-face-eyes").exists():
-            effective_root = cand
+            nested_root = cand
             break
 
     found_files: Dict[str, str] = {}
-    if effective_root.exists():
-        for png in effective_root.rglob("*.png"):
-            if "_preview" in png.parts:
+    if parts_dir.exists():
+        for png in sorted(parts_dir.rglob("*.png")):
+            if not png.is_file() or "_preview" in png.parts:
                 continue
-            rel = png.relative_to(effective_root).as_posix()
-            url_rel = png.relative_to(PACKS_DIR / pid).as_posix()
+            if nested_root is not None and _is_within(png, nested_root):
+                rel = png.relative_to(nested_root).as_posix()
+            else:
+                rel = png.relative_to(parts_dir).as_posix()
+            if rel in found_files:
+                continue
+            url_rel = png.relative_to(packs_root / pid).as_posix()
             found_files[rel] = f"/pack-assets/{pid}/{url_rel}"
 
-    missing = [rel for rel in AKI_CUT_EXPECTED if rel not in found_files]
+    mapping: Dict[str, Any] = {}
+    rig_path = app_dir / "rigging.json"
+    if rig_path.exists():
+        try:
+            rig = json.loads(rig_path.read_text(encoding="utf-8"))
+            if isinstance(rig, dict) and isinstance(rig.get("cut_parts_mapping"), dict):
+                mapping = rig["cut_parts_mapping"]
+        except Exception:
+            mapping = {}
+
+    if mapping:
+        missing: List[str] = []
+        for slot in CORE_RENDER_SLOTS:
+            rel = mapping.get(slot)
+            if not isinstance(rel, str) or not rel.strip() or rel not in found_files:
+                missing.append(f"{slot} ({rel or '미매핑'})")
+    else:
+        missing = [rel for rel in AKI_CUT_EXPECTED if rel not in found_files]
     has_cut_pack = len(missing) == 0
 
     if not found_files:
@@ -92,7 +132,7 @@ def inspect_appearance_parts(pack_id: str) -> Dict[str, Any]:
         logger.warning("[예외3-파츠누락] pack=%s path=%s", pid, parts_dir)
     elif missing:
         msg = (
-            f"일부 파츠가 누락되었습니다({len(missing)}개): {', '.join(missing[:3])}. "
+            f"일부 파츠가 누락되었습니다({len(missing)}개): {', '.join(str(m) for m in missing[:3])}. "
             f"위치: character-pack/{pid}/appearance/parts/"
         )
         logger.warning("[예외3-파츠일부누락] pack=%s missing=%s", pid, missing)

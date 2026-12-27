@@ -13,6 +13,12 @@ components.json
 .update_staging/
 updater.bat
 
+# --- v2.4.0 자동 파츠 생성·배치 로컬 생성물 (저장소에 커밋하지 않음) ---
+.auto_parts_upload/
+.auto_generation/
+character-pack/*/appearance/parts/auto/
+character-pack/*/appearance/parts/imported/
+
 # --- Python ---
 __pycache__/
 *.py[cod]

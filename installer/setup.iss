@@ -1,10 +1,10 @@
-﻿; AI 버튜버 제작 툴 — Inno Setup 6 Windows 정식 인스톨러 스크립트 (v2.3.1)
+﻿; AI 버튜버 제작 툴 — Inno Setup 6 Windows 정식 인스톨러 스크립트 (v2.4.0)
 ; - 관리자 권한 불필요 (PrivilegesRequired=lowest, %LOCALAPPDATA%\Programs\AI-VTuber-Tool 기본 설치)
 ; - 구성 요소 선택: runtime(필수: 에이전트 실행기) / studio(선택: AI 생성 스튜디오)
 ; - 설치 완료 시 {app}\components.json 자동 기록
 
 #ifndef AppVersion
-  #define AppVersion "2.3.1"
+  #define AppVersion "2.4.0"
 #endif
 
 #ifndef StageDir

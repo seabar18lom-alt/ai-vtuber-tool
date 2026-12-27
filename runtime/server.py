@@ -36,6 +36,14 @@ from pipeline.psd_prep import (
     save_studio_frame,
     save_studio_layers,
 )
+from pipeline.auto_parts import (
+    AutoPartsError,
+    generate_parts_with_ai,
+    get_auto_parts_info,
+    import_parts_source,
+    save_auto_parts_upload,
+    split_sheet_to_pack,
+)
 from runtime.autostart import configure_autostart, get_autostart_status
 from runtime.brain_router import check_ollama, generate_reply
 from runtime.hardware import detect_hardware_profile
@@ -234,6 +242,29 @@ class StudioAutoSegmentRequest(BaseModel):
     pack_id: str = "aki"
     source_path: str
     options: Optional[Dict[str, Any]] = None
+
+
+class AutoPartsSplitRequest(BaseModel):
+    pack_id: str = "aki"
+    source_path: str
+    sheet_type: str = "auto"
+    padding: int = 16
+
+
+class AutoPartsImportRequest(BaseModel):
+    pack_id: str = "aki"
+    source_path: str
+
+
+class AutoPartsGenerateRequest(BaseModel):
+    pack_id: str = "aki"
+    description: str
+    sheet_types: Optional[List[str]] = None
+
+
+class AutoPartsUploadRequest(BaseModel):
+    filename: str
+    data_base64: str
 
 
 class PresetStartRequest(BaseModel):
@@ -516,6 +547,123 @@ async def api_studio_auto_segment(req: StudioAutoSegmentRequest):
         raise HTTPException(status_code=404, detail=str(exc))
     except RuntimeError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+# --- v2.4.0 자동 파츠 생성·분할·배치 (파츠 시트 자동 분할 · 컷 ZIP 자동 매핑 · AI 시트 생성) ---
+
+
+def _auto_parts_error_response(exc: AutoPartsError) -> JSONResponse:
+    return JSONResponse(status_code=400, content=exc.to_dict())
+
+
+async def _broadcast_pack_updated(pack_id: str) -> None:
+    """OBS 오버레이·다른 창이 새 파츠/매핑을 즉시 다시 읽도록 pack_updated 를 브로드캐스트한다."""
+    try:
+        updated = sanitize_pack_for_client(get_pack(pack_id))
+    except Exception:
+        return
+    await ws_manager.broadcast({"type": "pack_updated", "pack_id": pack_id, "pack": updated})
+
+
+@app.get("/api/parts/auto/info")
+async def api_auto_parts_info(pack: str = "aki"):
+    try:
+        return await run_in_threadpool(get_auto_parts_info, pack, base_dir=resolve_app_dir())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/parts/auto/upload")
+async def api_auto_parts_upload(req: AutoPartsUploadRequest):
+    try:
+        return await run_in_threadpool(
+            save_auto_parts_upload, req.filename, req.data_base64, base_dir=resolve_app_dir()
+        )
+    except AutoPartsError as exc:
+        return _auto_parts_error_response(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/parts/auto/split")
+async def api_auto_parts_split(req: AutoPartsSplitRequest):
+    try:
+        res = await run_in_threadpool(
+            split_sheet_to_pack,
+            req.pack_id,
+            req.source_path,
+            sheet_type=req.sheet_type,
+            padding=req.padding,
+            base_dir=resolve_app_dir(),
+        )
+        logger.info(
+            "자동 파츠 분할 배치 완료 pack=%s sheet=%s slots=%s",
+            res.get("pack_id"),
+            res.get("sheet_type"),
+            len(res.get("slots_assigned") or []),
+        )
+        await _broadcast_pack_updated(res["pack_id"])
+        return res
+    except AutoPartsError as exc:
+        return _auto_parts_error_response(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/parts/auto/import")
+async def api_auto_parts_import(req: AutoPartsImportRequest):
+    try:
+        res = await run_in_threadpool(
+            import_parts_source,
+            req.pack_id,
+            req.source_path,
+            base_dir=resolve_app_dir(),
+        )
+        logger.info(
+            "파츠 ZIP/폴더 자동 배치 완료 pack=%s batch=%s slots=%s",
+            res.get("pack_id"),
+            res.get("batch"),
+            res.get("mapped_count"),
+        )
+        await _broadcast_pack_updated(res["pack_id"])
+        return res
+    except AutoPartsError as exc:
+        return _auto_parts_error_response(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/parts/auto/generate")
+async def api_auto_parts_generate(req: AutoPartsGenerateRequest):
+    try:
+        res = await run_in_threadpool(
+            generate_parts_with_ai,
+            req.pack_id,
+            req.description,
+            sheet_types=req.sheet_types,
+            base_dir=resolve_app_dir(),
+        )
+        logger.info(
+            "AI 파츠 시트 생성 배치 완료 pack=%s run=%s sheets=%s",
+            res.get("pack_id"),
+            res.get("run_id"),
+            [r.get("sheet_type") for r in res.get("results") or [] if r.get("ok")],
+        )
+        await _broadcast_pack_updated(res["pack_id"])
+        return res
+    except AutoPartsError as exc:
+        logger.warning("AI 파츠 시트 생성 실패 code=%s", exc.code)
+        return _auto_parts_error_response(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 # --- v2.2.0 지능 스튜디오 & 에이전트 프리셋 CRUD + 헤드리스/버튜버 실행기 ---

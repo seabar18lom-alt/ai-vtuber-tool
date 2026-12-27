@@ -612,6 +612,7 @@ function renderPresetCards() {
 
     const modeSelId = `run-mode-${preset.id}`;
     const hasPack = Boolean(preset.appearance_pack_id);
+    const shownMode = isRunning && state.activePreset && state.activePreset.mode ? state.activePreset.mode : preset.mode;
     card.innerHTML =
       `<div class="preset-head">` +
       `  <div><strong>${escapeHtml(preset.name)}</strong><div class="preset-meta">ID: ${escapeHtml(preset.id)} · 외형팩: ${escapeHtml(preset.appearance_pack_id || "없음(헤드리스)")}</div></div>` +
@@ -620,8 +621,8 @@ function renderPresetCards() {
       `<div class="preset-meta">${escapeHtml(preset.description || "설명 없음")} · 두뇌: ${escapeHtml(preset.brain_profile?.provider || "ollama")} · 음성: ${escapeHtml(preset.voice_profile?.provider || "edge_tts")}</div>` +
       `<div class="preset-actions">` +
       `  <select id="${escapeHtml(modeSelId)}" style="width:auto;min-width:140px;padding:4px 8px;font-size:12px;">` +
-      `    <option value="headless" ${preset.mode === "headless" ? "selected" : ""}>모습 없음 · 헤드리스</option>` +
-      `    <option value="vtuber" ${preset.mode === "vtuber" ? "selected" : ""} ${hasPack ? "" : "disabled"}>버튜버 · OBS${hasPack ? "" : " (외형팩 필요)"}</option>` +
+      `    <option value="headless" ${shownMode === "headless" ? "selected" : ""}>모습 없음 · 헤드리스</option>` +
+      `    <option value="vtuber" ${shownMode === "vtuber" ? "selected" : ""} ${hasPack ? "" : "disabled"}>버튜버 · OBS${hasPack ? "" : " (외형팩 필요)"}</option>` +
       `  </select>` +
       `  <button class="btn small ${isRunning ? "danger" : "ok"}" data-action="${isRunning ? "stop" : "start"}" type="button">${isRunning ? "⏹️ 중지" : "▶️ 실행"}</button>` +
       `  <button class="btn small" data-action="edit" type="button">편집</button>` +
@@ -743,6 +744,61 @@ async function loadPack(packId) {
   if (state.canvasEditor && state.currentView === "studio") {
     await state.canvasEditor.loadFromServer().catch(() => {});
   }
+  loadAutoPartsInfo().catch(() => {});
+}
+
+/* --- v2.4.0 자동 파츠 생성·분할·배치 --- */
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const s = String(reader.result || "");
+      const idx = s.indexOf(",");
+      resolve(idx >= 0 ? s.slice(idx + 1) : s);
+    };
+    reader.onerror = () => reject(new Error("파일을 읽지 못했습니다."));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function uploadAutoPartsFile(file) {
+  const b64 = await fileToBase64(file);
+  return api("/api/parts/auto/upload", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename: file.name, data_base64: b64 }),
+  });
+}
+
+function showAutoPartsLog(lines) {
+  const box = $("autoPartsResultLog");
+  if (!box) return;
+  const arr = Array.isArray(lines) ? lines : [lines];
+  box.textContent = arr.join("\n");
+  box.style.display = arr.length ? "block" : "none";
+}
+
+async function loadAutoPartsInfo() {
+  const box = $("autoPartsApiStatus");
+  if (!box) return;
+  try {
+    const info = await api(`/api/parts/auto/info?pack=${encodeURIComponent(state.packId)}`);
+    const api = info.image_api || {};
+    box.textContent = `이미지 API: ${api.note || "정보 없음"}`;
+    box.style.borderColor = api.configured ? "rgba(52, 211, 153, 0.5)" : "rgba(251, 191, 36, 0.5)";
+  } catch (e) {
+    box.textContent = `자동 파츠 정보 조회 오류: ${e.message}`;
+  }
+}
+
+async function afterAutoPartsApplied() {
+  await loadPack(state.packId);
+  await loadStudioChecklist();
+  await loadPipelineStatus({ skipJobSync: true });
+  if (state.canvasEditor) {
+    try { await state.canvasEditor.loadFromServer(); } catch {}
+  }
+  await loadAutoPartsInfo();
 }
 
 /* --- 앱 설정 / 업데이트 / 환경 점검 --- */
@@ -886,7 +942,19 @@ function initMic() {
     rec.start();
   };
   rec.onresult = (e) => { $("chatInput").value = e.results[0][0].transcript; sendChat(); };
-  rec.onerror = () => { $("runtimeNotice").textContent = "마이크 입력 오류 — 텍스트 모드로 계속 사용할 수 있습니다."; };
+  rec.onerror = (e) => {
+    const code = (e && e.error) || "";
+    const advises = {
+      "not-allowed": "마이크 권한이 거부되었습니다 — Windows 설정 > 개인정보 및 보안 > 마이크에서 마이크 접근을 허용하고, 주소창의 마이크 아이콘도 허용해 주세요.",
+      "service-not-allowed": "이 데스크톱 창(WebView2)에서는 음성인식 서비스가 막혀 있습니다 — Chrome/Edge에서 http://127.0.0.1:8765 를 열어 시도해 주세요.",
+      "network": "음성인식 네트워크 오류 — 데스크톱 WebView2 창의 제한일 수 있으니 Chrome/Edge에서 http://127.0.0.1:8765 를 열어 시도해 주세요.",
+      "no-speech": "말소리가 들리지 않았습니다 — 버튼을 누르고 다시 말해 주세요.",
+      "audio-capture": "마이크 장치를 찾지 못했습니다 — 마이크 연결과 Windows 입력 장치 설정을 확인해 주세요.",
+      "aborted": "음성인식이 취소되었습니다.",
+    };
+    const msg = advises[code] || `마이크 입력 오류(${code || "알 수 없음"})`;
+    $("runtimeNotice").textContent = `${msg} 텍스트 입력으로 계속 대화할 수 있습니다.`;
+  };
   rec.onend = () => { listening = false; btn.textContent = "🎤 말하기"; };
 }
 
@@ -1046,6 +1114,95 @@ function bindEvents() {
       flash("studioPrepStatus", `rig_manifest.json 내보내기 완료 (${res.layer_count}개 레이어 · ${readyMsg}) → ${res.export_dir}`, 9000);
     } catch (e) {
       flash("studioPrepStatus", `내보내기 실패: ${e.message}`, 7000);
+    }
+  };
+
+  // v2.4.0 자동 파츠 생성·분할·배치
+  $("autoPartsSplitBtn").onclick = async () => {
+    const btn = $("autoPartsSplitBtn");
+    try {
+      let src = $("autoPartsSheetPath").value.trim();
+      const file = $("autoPartsSheetFile").files && $("autoPartsSheetFile").files[0];
+      if (file) {
+        flash("autoPartsStatus", `'${file.name}' 업로드 중...`, 0);
+        const up = await uploadAutoPartsFile(file);
+        if (up.kind !== "image") throw new Error("①번에는 PNG/JPG 파츠 시트 이미지만 넣어 주세요.");
+        src = up.path;
+      }
+      if (!src) throw new Error("파츠 시트 이미지 파일을 선택하거나 PC 경로를 입력해 주세요.");
+      btn.disabled = true;
+      flash("autoPartsStatus", "파츠 시트 분할·배치 중...", 0);
+      const res = await api("/api/parts/auto/split", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pack_id: state.packId, source_path: src, sheet_type: $("autoPartsSheetType").value || "auto" }),
+      });
+      await afterAutoPartsApplied();
+      flash("autoPartsStatus", `자동 분할 완료 — ${res.sheet_label} ${res.detected_cells}컷 → 슬롯 ${res.slots_assigned.length}개 배치 (미리보기 바로 반영)`, 9000);
+      showAutoPartsLog([
+        `[✓] ${res.source}: ${res.sheet_label} · 감지방식 ${res.detection_method} · ${res.detected_cells}컷`,
+        `    배치 슬롯: ${res.slots_assigned.join(", ")}`,
+      ]);
+    } catch (e) {
+      flash("autoPartsStatus", `분할 실패: ${e.message}`, 12000);
+      showAutoPartsLog([`[✗] ${e.message}`]);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  $("autoPartsImportBtn").onclick = async () => {
+    const btn = $("autoPartsImportBtn");
+    try {
+      const file = $("autoPartsZipFile").files && $("autoPartsZipFile").files[0];
+      if (!file) throw new Error("자동 배치할 파츠 ZIP 파일을 선택해 주세요.");
+      btn.disabled = true;
+      flash("autoPartsStatus", `'${file.name}' 업로드 중...`, 0);
+      const up = await uploadAutoPartsFile(file);
+      if (up.kind !== "zip") throw new Error("③번에는 ZIP 파일만 넣어 주세요.");
+      flash("autoPartsStatus", "ZIP 파츠 자동 매핑·배치 중...", 0);
+      const res = await api("/api/parts/auto/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pack_id: state.packId, source_path: up.path }),
+      });
+      await afterAutoPartsApplied();
+      flash("autoPartsStatus", `ZIP 자동 배치 완료 — ${res.mapped_count}개 슬롯 매핑 (미배치 ${res.unmapped_count}개)`, 9000);
+      showAutoPartsLog([
+        `[✓] ${res.source}: 파일 ${res.detected_files}개 중 ${res.mapped_count}개 슬롯 배치 (unmapped ${res.unmapped_count})`,
+        `    배치 슬롯: ${res.slots_assigned.join(", ")}`,
+      ]);
+    } catch (e) {
+      flash("autoPartsStatus", `ZIP 배치 실패: ${e.message}`, 12000);
+      showAutoPartsLog([`[✗] ${e.message}`]);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  $("autoPartsGenerateBtn").onclick = async () => {
+    const btn = $("autoPartsGenerateBtn");
+    try {
+      const desc = $("autoPartsDescription").value.trim();
+      const types = Array.from(document.querySelectorAll(".auto-parts-ai-sheet:checked")).map((el) => el.value);
+      if (desc.length < 4) throw new Error("캐릭터 설명을 4자 이상 입력해 주세요.");
+      if (!types.length) throw new Error("생성할 시트 종류를 하나 이상 선택해 주세요.");
+      btn.disabled = true;
+      flash("autoPartsStatus", `AI 파츠 시트 ${types.length}장 생성 중... (시트마다 시간이 걸릴 수 있습니다)`, 0);
+      const res = await api("/api/parts/auto/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pack_id: state.packId, description: desc, sheet_types: types }),
+      });
+      await afterAutoPartsApplied();
+      const lines = (res.results || []).map((r) => (r.ok
+        ? `[✓] ${r.label}: ${r.detected_cells}컷 → ${(r.slots || []).length}슬롯 배치 (${r.image_path || ""})`
+        : `[✗] ${r.label}: ${r.code} — ${r.message}`));
+      flash("autoPartsStatus", res.partial ? "일부 시트만 성공했습니다 — 아래 결과를 확인해 주세요." : "AI 파츠 시트 생성·자동 배치 완료!", 10000);
+      showAutoPartsLog(lines);
+    } catch (e) {
+      flash("autoPartsStatus", `AI 파츠 생성 실패: ${e.message}`, 15000);
+      showAutoPartsLog([`[✗] ${e.message}`]);
+    } finally {
+      btn.disabled = false;
     }
   };
 
@@ -1476,7 +1633,7 @@ async function init() {
 
     const initView = params.get("view") || (params.get("preset") || health.startup_preset ? "run" : "home");
     if (initView === "studio") {
-      document.title = `생성 스튜디오 — AI 버튜버 제작 툴 v${health.version || "2.3.1"}`;
+      document.title = `생성 스튜디오 — AI 버튜버 제작 툴 v${health.version || "2.4.0"}`;
       showView("studio");
       showStudioTab(params.get("tab") || "appearance");
     } else {

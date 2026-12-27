@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI 버튜버 제작 툴 v2.3.1</title>
+  <title>AI 버튜버 제작 툴 v2.4.0</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand" id="brandHomeBtn" title="홈 런처로 이동">
       <span class="brand-dot"></span>
-      <span>AI 버튜버 제작 툴 <small id="appVersionBadge" style="color:#98a2b8;font-weight:500;">v2.3.1</small></span>
+      <span>AI 버튜버 제작 툴 <small id="appVersionBadge" style="color:#98a2b8;font-weight:500;">v2.4.0</small></span>
     </div>
     <div class="top-nav" id="mainTopNav">
       <button class="nav-pill active" data-view="home">🏠 홈</button>
@@ -187,6 +187,56 @@
           <h2>🎨 외형 스튜디오 (보간 애니메이션 · PSD 준비 · 내장 드로잉 · Live2D 리깅)</h2>
           <div id="partsStatusBox" class="info-box">파츠 상태 확인 중...</div>
           <div id="pipelineStatusBox" class="info-box">파이프라인 상태 확인 중...</div>
+
+          <!-- v2.4.0 자동 파츠 생성·자동 배치 -->
+          <div class="rig-card" id="autoPartsCard">
+            <h3 style="margin-top:0;">0) ✨ 자동 파츠 생성 · 자동 배치 (v2.4.0)</h3>
+            <p class="desc" style="margin-top:0;">캐릭터 설명이나 파츠 시트 그림만 넣으면 부위별 파츠를 잘라 <code>appearance/parts/auto/</code>와 <code>rigging.json</code> 슬롯에 자동으로 앉히고 미리보기에 바로 반영합니다. 플레이스홀더·가짜 파츠는 만들지 않으며 실패(키 없음·할당량 초과·컷 수 불일치)는 그대로 표시합니다.</p>
+
+            <div class="rig-card" style="margin-top:8px;">
+              <div style="font-weight:600;font-size:12.5px;margin-bottom:5px;">① 파츠 시트 이미지 자동 분할 → 슬롯 배치 <span class="badge ok">로컬 · 무료 · 바로 됨</span></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <input id="autoPartsSheetFile" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg" style="flex:1;min-width:200px;" />
+                <select id="autoPartsSheetType" style="width:auto;min-width:190px;">
+                  <option value="auto">시트 종류: 자동 감지</option>
+                  <option value="face">얼굴 (두상+코) 2컷</option>
+                  <option value="eyes">눈·홍채·눈썹 10컷</option>
+                  <option value="mouth">입 10컷 (아이우에오+표정)</option>
+                  <option value="expressions">표정·볼 13컷</option>
+                  <option value="hair">머리 6컷</option>
+                </select>
+                <button id="autoPartsSplitBtn" class="btn small primary" type="button">✂️ 자동 분할 → 슬롯 배치</button>
+              </div>
+              <div style="font-size:11.5px;color:var(--muted);margin-top:5px;">파일을 고르지 않고 PC 경로를 직접 넣어도 됩니다 (흰 배경 또는 투명 PNG/JPG):</div>
+              <input id="autoPartsSheetPath" type="text" style="width:100%;margin-top:4px;" placeholder="예: C:\art\aki_parts\eyes_sheet.png" />
+            </div>
+
+            <div class="rig-card" style="margin-top:8px;">
+              <div style="font-weight:600;font-size:12.5px;margin-bottom:5px;">② 캐릭터 설명 → AI 파츠 시트 생성 → 자동 배치 <span class="badge">이미지 API 키 필요</span></div>
+              <div class="field"><textarea id="autoPartsDescription" placeholder="예: 은발 단발·사파이어 블루 눈·흰 한복 깃의 단정한 2D 버튜버, 정면, 깔끔한 애니풍"></textarea></div>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:12px;margin-bottom:6px;">
+                <label><input type="checkbox" class="auto-parts-ai-sheet" value="face" checked style="width:auto;" /> 얼굴 2컷</label>
+                <label><input type="checkbox" class="auto-parts-ai-sheet" value="eyes" checked style="width:auto;" /> 눈 10컷</label>
+                <label><input type="checkbox" class="auto-parts-ai-sheet" value="mouth" checked style="width:auto;" /> 입 10컷</label>
+                <label><input type="checkbox" class="auto-parts-ai-sheet" value="hair" checked style="width:auto;" /> 머리 6컷</label>
+                <label><input type="checkbox" class="auto-parts-ai-sheet" value="expressions" style="width:auto;" /> 표정 13컷</label>
+              </div>
+              <div id="autoPartsApiStatus" class="info-box" style="margin:0 0 8px;font-size:12px;">이미지 API 설정 확인 중...</div>
+              <button id="autoPartsGenerateBtn" class="btn small primary" type="button">🤖 AI로 파츠 시트 생성 → 자동 배치</button>
+            </div>
+
+            <div class="rig-card" style="margin-top:8px;">
+              <div style="font-weight:600;font-size:12.5px;margin-bottom:5px;">③ 잘라 둔 파츠 ZIP 자동 인식 → 슬롯 배치</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <input id="autoPartsZipFile" type="file" accept=".zip,application/zip" style="flex:1;min-width:200px;" />
+                <button id="autoPartsImportBtn" class="btn small primary" type="button">📦 ZIP 자동 배치</button>
+              </div>
+              <div style="font-size:11.5px;color:var(--muted);margin-top:5px;">파일명이 슬롯 이름(<code>eyes_open.png</code> 등)이거나 아키 컷 세트 구조(<code>common-face-eyes/01_01.png</code>~)면 자동으로 매핑됩니다.</div>
+            </div>
+
+            <div id="autoPartsStatus" class="status-line"></div>
+            <pre id="autoPartsResultLog" class="rig-log-box" style="display:none;"></pre>
+          </div>
 
           <div class="grid-3">
             <div class="field"><label>눈 크기 <span id="val-eyeSize">1.0</span></label><input id="rig-eyeSize" type="range" min="0.7" max="1.35" step="0.05" /></div>

@@ -41,6 +41,7 @@ a = Analysis(
         "runtime.installer",
         "pipeline.live2d_bridge",
         "pipeline.psd_prep",
+        "pipeline.auto_parts",
     ],
     hookspath=[],
     hooksconfig={},

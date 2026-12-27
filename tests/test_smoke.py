@@ -2,6 +2,7 @@
 import asyncio
 import datetime
 import hashlib
+import json
 import shutil
 import sys
 import zipfile
@@ -106,20 +107,35 @@ def main():
     print("[PASS] Bug #7: Stale UI save preserves server chat history & daily_usage")
 
     # 7. Nested parts folder recognition for both common.zip & all.zip (Bug #9)
-    parts_dir = ROOT_DIR / "character-pack" / "aki" / "appearance" / "parts"
-    test_nested = parts_dir / "aki-live2d-parts-cut"
-    for rel in [
-        "common-face-eyes/01_01.png", "common-face-eyes/02_01.png", "common-face-eyes/02_02.png",
-        "common-mouth-expr/01_01.png", "common-mouth-expr/01_02.png",
-        "common-hair/01_02.png", "common-hair/01_05.png", "_preview/skip_me.png",
-    ]:
-        fp = test_nested / rel
-        fp.parent.mkdir(parents=True, exist_ok=True)
-        fp.write_bytes(b"PNG")
-    ps = inspect_appearance_parts("aki")
-    assert ps["has_cut_pack"] is True and ps["total_pngs"] == 7, f"Nested all.zip check failed: {ps}"
-    shutil.rmtree(test_nested)
-    print("[PASS] Bug #9: Both nested cut folder names supported & _preview excluded")
+    # v2.4.0: 아키 팩에 공통 파츠가 기본 번들되어 있으므로, 중첩 폴더 인식은 임시 팩에서 검증한다.
+    tmp_pack_id = "_smoke_nested_parts"
+    tmp_pack_dir = ROOT_DIR / "character-pack" / tmp_pack_id
+    try:
+        for root_name in ("aki-live2d-parts-cut-common", "aki-live2d-parts-cut"):
+            if tmp_pack_dir.exists():
+                shutil.rmtree(tmp_pack_dir)
+            (tmp_pack_dir / "appearance").mkdir(parents=True, exist_ok=True)
+            (tmp_pack_dir / "character.json").write_text(
+                json.dumps({"id": tmp_pack_id, "display_name": "임시 중첩 테스트"}), encoding="utf-8"
+            )
+            (tmp_pack_dir / "appearance" / "rigging.json").write_text("{}", encoding="utf-8")
+            test_nested = tmp_pack_dir / "appearance" / "parts" / root_name
+            for rel in [
+                "common-face-eyes/01_01.png", "common-face-eyes/02_01.png", "common-face-eyes/02_02.png",
+                "common-mouth-expr/01_01.png", "common-mouth-expr/01_02.png",
+                "common-hair/01_02.png", "common-hair/01_05.png", "_preview/skip_me.png",
+            ]:
+                fp = test_nested / rel
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_bytes(b"PNG")
+            ps = inspect_appearance_parts(tmp_pack_id)
+            assert ps["has_cut_pack"] is True and ps["total_pngs"] == 7, f"Nested {root_name} check failed: {ps}"
+        # 기본 번들된 아키 팩은 별도 ZIP 해제 없이도 컷 파츠 렌더가 가능해야 한다.
+        aki_ps = inspect_appearance_parts("aki")
+        assert aki_ps["has_cut_pack"] is True and aki_ps["total_pngs"] >= 41, f"Bundled aki parts check failed: {aki_ps.get('total_pngs')}"
+    finally:
+        shutil.rmtree(tmp_pack_dir, ignore_errors=True)
+    print("[PASS] Bug #9: Both nested cut folder names supported & _preview excluded (bundled aki parts ok)")
 
     # 8. Forbidden placeholder cleaned (Bug #10)
     assert get_pack("aki")["character"]["forbidden"] == []
