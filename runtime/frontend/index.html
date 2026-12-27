@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI 버튜버 제작 툴 v2.0.1</title>
+  <title>AI 버튜버 제작 툴 v2.1.0</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="brand-dot"></span>
-      <span>AI 버튜버 제작 툴 <small id="appVersionBadge" style="color:#98a2b8;font-weight:500;">v2.0.1</small></span>
+      <span>AI 버튜버 제작 툴 <small id="appVersionBadge" style="color:#98a2b8;font-weight:500;">v2.1.0</small></span>
     </div>
     <div class="top-actions">
       <select id="packSelect" style="width:auto;min-width:150px;"></select>
@@ -85,6 +85,85 @@
         </div>
         <button id="saveAppearanceBtn" class="btn primary">외형 설정 저장 & OBS 반영</button>
         <div id="appearanceStatus" class="status-line"></div>
+
+        <div class="rig-card" id="live2dRigCard">
+          <h3 style="margin-top:0;">Live2D (.moc3) 자동 리깅 파이프라인 (외부 CLI 브리지)</h3>
+          <p class="desc">이미지(.png/.jpg)·2D 파츠 폴더·PSD를 외부 CLI(<code>psd2live</code> / <code>live2d-from-image</code>)로 변환하고 <code>.moc3</code>·<code>model3.json</code>·텍스처를 검증한 뒤 <code>appearance/live2d/</code>에 원자 배포합니다. 기존 <code>appearance/parts/</code>는 절대 삭제하지 않습니다.</p>
+
+          <div id="rigToolBadges" class="tool-badges">
+            <span class="badge">외부 도구 점검 중...</span>
+          </div>
+
+          <details class="rig-config-details" id="rigConfigDetails">
+            <summary>외부 도구 경로 및 타임아웃 설정</summary>
+            <div class="grid-2" style="margin-top:10px;">
+              <div class="field">
+                <label>psd2live 실행 경로 / 명령 (<code>psd2live_cmd</code>)</label>
+                <input id="rig-psd2liveCmd" type="text" placeholder="예: C:\tools\psd2live\psd2live.exe 또는 psd2live" />
+              </div>
+              <div class="field">
+                <label>live2d-from-image 폴더 경로 (<code>live2d_from_image_dir</code>)</label>
+                <input id="rig-l2iDir" type="text" placeholder="예: C:\tools\live2d-from-image" />
+              </div>
+              <div class="field">
+                <label>작업 출력 폴더 (선택 · 비우면 임시 스테이징)</label>
+                <input id="rig-outputDir" type="text" placeholder="비워 두면 .rigging_work 임시 폴더 사용" />
+              </div>
+              <div class="field">
+                <label>실행 제한 시간 (초, 10~7200)</label>
+                <input id="rig-timeoutSec" type="number" min="10" max="7200" value="600" />
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <button id="savePipelineConfigBtn" class="btn small primary">도구 설정 저장</button>
+              <button id="refreshPipelineBtn" class="btn small">도구 상태 다시 점검</button>
+              <span id="pipelineConfigStatus" class="status-line" style="margin-top:0;"></span>
+            </div>
+          </details>
+
+          <div class="grid-2">
+            <div class="field">
+              <label>원본 종류</label>
+              <select id="rig-sourceKind">
+                <option value="psd">PSD 파일 (.psd)</option>
+                <option value="parts_dir">2D 파츠 폴더 (appearance/parts 등)</option>
+                <option value="image">단일 일러스트 이미지 (.png / .jpg)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>리깅 변환 모드</label>
+              <select id="rig-mode">
+                <option value="psd2live">psd2live (PSD / 파츠 폴더 → .moc3)</option>
+                <option value="live2d-from-image + psd2live">live2d-from-image + psd2live (이미지 → PSD → .moc3)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>원본 파일 또는 폴더 경로</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input id="rig-sourcePath" type="text" style="flex:1;min-width:220px;" placeholder="예: C:\art\character.psd 또는 character-pack/aki/appearance/parts" />
+              <button id="fillPackPartsPathBtn" class="btn small" type="button">현재 팩 파츠 폴더 채우기</button>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button id="startRigBtn" class="btn primary" type="button">리깅 시작</button>
+            <button id="cancelRigBtn" class="btn danger" type="button" disabled>취소</button>
+            <span id="rigJobMeta" style="font-size:12px;color:var(--muted);"></span>
+          </div>
+
+          <div class="stage-pills" id="rigStageBar">
+            <span class="stage-pill" data-stage="validating">1. 입력/도구 검증</span>
+            <span class="stage-pill" data-stage="running">2. 외부 CLI 실행</span>
+            <span class="stage-pill" data-stage="verifying">3. 결과물 검증</span>
+            <span class="stage-pill" data-stage="deploying">4. 원자 배포</span>
+            <span class="stage-pill" data-stage="done">5. 완료</span>
+          </div>
+
+          <div id="rigAlertBox" class="rig-alert"></div>
+          <pre id="rigLogBox" class="rig-log-box">아직 실행된 리깅 작업이 없습니다.</pre>
+        </div>
       </div>
 
       <div class="tab-panel" id="tab-voice">

@@ -6,6 +6,9 @@ const state = {
   textOnly: false,
   appConfig: null,
   pendingUpdate: null,
+  pipelineStatus: null,
+  rigJobId: "",
+  rigPollTimer: null,
 };
 const $ = (id) => document.getElementById(id);
 
@@ -139,18 +142,184 @@ async function loadPacksList() {
   sel.value = state.packId;
 }
 
-async function loadPipelineStatus() {
+function stopRigPolling() {
+  if (state.rigPollTimer) {
+    clearTimeout(state.rigPollTimer);
+    state.rigPollTimer = null;
+  }
+}
+
+function renderRigToolBadges(tools) {
+  const wrap = $("rigToolBadges");
+  if (!wrap) return;
+  const t = tools || {};
+  const vers = t.versions || {};
+  const items = [
+    { key: "node", label: "Node", ok: Boolean(t.node), info: vers.node || (t.node ? "설치됨" : "미설치") },
+    { key: "pnpm", label: "pnpm", ok: Boolean(t.pnpm), info: vers.pnpm || (t.pnpm ? "설치됨" : "미설치") },
+    { key: "uv", label: "uv", ok: Boolean(t.uv), info: vers.uv || (t.uv ? "설치됨" : "미설치") },
+    { key: "java", label: "Java", ok: Boolean(t.java), info: vers.java || (t.java ? "설치됨" : "미설치") },
+    { key: "psd2live", label: "psd2live", ok: Boolean(t.psd2live), info: vers.psd2live || (t.psd2live ? "준비됨" : "미설치/미설정") },
+    { key: "live2d_from_image", label: "live2d-from-image", ok: Boolean(t.live2d_from_image), info: t.live2d_from_image ? "폴더 확인됨" : "미설정" },
+  ];
+  wrap.innerHTML = items
+    .map((it) => {
+      const cls = it.ok ? "badge ok" : "badge warn";
+      return `<span class="${cls}" title="${escapeHtml(t[it.key] || "미설치")}">${escapeHtml(it.label)}: ${escapeHtml(it.info)}</span>`;
+    })
+    .join("");
+}
+
+function renderRigJob(job) {
+  const stageBar = $("rigStageBar");
+  const alertBox = $("rigAlertBox");
+  const logBox = $("rigLogBox");
+  const meta = $("rigJobMeta");
+  const startBtn = $("startRigBtn");
+  const cancelBtn = $("cancelRigBtn");
+  if (!stageBar || !logBox) return;
+
+  const order = ["validating", "running", "verifying", "deploying", "done"];
+  const pills = stageBar.querySelectorAll(".stage-pill");
+
+  if (!job) {
+    pills.forEach((p) => p.classList.remove("active", "done", "failed", "canceled"));
+    if (alertBox) { alertBox.className = "rig-alert"; alertBox.textContent = ""; }
+    if (meta) meta.textContent = "";
+    logBox.textContent = "아직 실행된 리깅 작업이 없습니다.";
+    if (startBtn) startBtn.disabled = false;
+    if (cancelBtn) cancelBtn.disabled = true;
+    return;
+  }
+
+  state.rigJobId = job.job_id || "";
+  const isRunning = job.status === "running";
+  if (startBtn) startBtn.disabled = isRunning;
+  if (cancelBtn) cancelBtn.disabled = !isRunning;
+
+  const stageLabelMap = {
+    validating: "입력/도구 검증 중",
+    running: "외부 CLI 실행 중",
+    verifying: "결과물(.moc3/model3.json/텍스처) 검증 중",
+    deploying: "원자 배포 중",
+    done: "완료 (live2d_moc3 적용됨)",
+    failed: "실패",
+    canceled: "취소됨",
+  };
+  if (meta) {
+    meta.textContent = `작업: ${job.job_id} · 상태: ${stageLabelMap[job.stage] || job.stage} (${job.progress ?? 0}%)`;
+  }
+
+  const curIdx = order.indexOf(job.stage);
+  pills.forEach((pill) => {
+    pill.classList.remove("active", "done", "failed", "canceled");
+    const st = pill.dataset.stage;
+    const idx = order.indexOf(st);
+    if (job.stage === "done") {
+      pill.classList.add("done");
+    } else if (job.stage === "failed") {
+      if (st === "done") pill.classList.add("failed");
+    } else if (job.stage === "canceled") {
+      if (st === "done") pill.classList.add("canceled");
+    } else if (curIdx >= 0) {
+      if (idx < curIdx) pill.classList.add("done");
+      else if (idx === curIdx) pill.classList.add("active");
+    }
+  });
+
+  if (alertBox) {
+    if (job.status === "done") {
+      alertBox.className = "rig-alert ok";
+      const moc = job.verified_files?.moc3_file || ".moc3";
+      alertBox.textContent = `✅ Live2D 모델(${moc}) 검증 및 원자 배포가 완료되어 live2d_moc3 상태로 전환되었습니다. 기존 appearance/parts/ 파츠는 안전하게 보존되었습니다.`;
+    } else if (job.status === "failed") {
+      alertBox.className = "rig-alert err";
+      const rbNote = job.rollback_performed ? " [자동 롤백 완료: 이전 live2d 모델이 .backup_prev에서 복원되었습니다]" : "";
+      alertBox.textContent = `⚠️ 리깅 실패: ${job.error || "상세 원인은 아래 실시간 로그를 확인하세요."}${rbNote}`;
+    } else if (job.status === "canceled") {
+      alertBox.className = "rig-alert warn";
+      alertBox.textContent = `⏹️ ${job.error || "리깅 작업이 취소되었습니다. 기존 appearance/parts/ 파츠는 보존되었습니다."}`;
+    } else {
+      alertBox.className = "rig-alert";
+      alertBox.textContent = "";
+    }
+  }
+
+  // XSS 방지: 실시간 로그는 반드시 textContent로만 렌더링
+  const lines = Array.isArray(job.logs) ? job.logs : [];
+  logBox.textContent = lines.length ? lines.join("\n") : "로그 수신 대기 중...";
+  logBox.scrollTop = logBox.scrollHeight;
+}
+
+function startRigPolling(jobId) {
+  stopRigPolling();
+  if (!jobId) return;
+  const tick = async () => {
+    try {
+      const res = await api(`/api/pipeline/rig/status/${encodeURIComponent(jobId)}`);
+      const job = res.job;
+      renderRigJob(job);
+      if (job && job.status === "running") {
+        state.rigPollTimer = setTimeout(tick, 800);
+      } else {
+        stopRigPolling();
+        await loadPipelineStatus({ skipJobSync: true });
+      }
+    } catch (e) {
+      stopRigPolling();
+      const alertBox = $("rigAlertBox");
+      if (alertBox) {
+        alertBox.className = "rig-alert err";
+        alertBox.textContent = `리깅 상태 조회 오류: ${e.message}`;
+      }
+      if ($("startRigBtn")) $("startRigBtn").disabled = false;
+      if ($("cancelRigBtn")) $("cancelRigBtn").disabled = true;
+    }
+  };
+  state.rigPollTimer = setTimeout(tick, 400);
+}
+
+async function loadPipelineStatus({ skipJobSync = false } = {}) {
   const box = $("pipelineStatusBox");
   if (!box) return;
   try {
     const st = await api(`/api/pipeline/status?pack=${encodeURIComponent(state.packId)}`);
+    state.pipelineStatus = st;
     const t = st.tools || {};
-    const toolsText = ["node", "pnpm", "uv", "java"]
-      .map((k) => `${k}: ${t[k] ? (t.versions?.[k] || "설치됨") : "미설치"}`)
-      .join(" · ");
+    const stageBadge = st.stage === "live2d_moc3"
+      ? `<span class="badge ok" style="margin-left:6px;">live2d_moc3 활성화</span>`
+      : `<span class="badge" style="margin-left:6px;">${escapeHtml(st.stage || "vector_fallback")}</span>`;
+    const mocNote = Array.isArray(st.moc3_files) && st.moc3_files.length
+      ? `<br/><small style="color:var(--ok);">감지된 .moc3: ${escapeHtml(st.moc3_files.join(", "))}</small>`
+      : "";
     box.innerHTML =
-      `<strong>외형·리깅 파이프라인:</strong> ${escapeHtml(st.summary)}<br/>` +
-      `<small style="color:var(--muted);">후속 Live2D(.moc3) 도구 — ${escapeHtml(toolsText)}</small>`;
+      `<strong>외형·리깅 파이프라인:</strong> ${escapeHtml(st.summary)}${stageBadge}${mocNote}`;
+
+    renderRigToolBadges(t);
+
+    const cfg = t.config || {};
+    if ($("rig-psd2liveCmd") && document.activeElement !== $("rig-psd2liveCmd")) {
+      $("rig-psd2liveCmd").value = cfg.psd2live_cmd || "";
+    }
+    if ($("rig-l2iDir") && document.activeElement !== $("rig-l2iDir")) {
+      $("rig-l2iDir").value = cfg.live2d_from_image_dir || "";
+    }
+    if ($("rig-outputDir") && document.activeElement !== $("rig-outputDir")) {
+      $("rig-outputDir").value = cfg.output_dir || "";
+    }
+    if ($("rig-timeoutSec") && document.activeElement !== $("rig-timeoutSec")) {
+      $("rig-timeoutSec").value = cfg.timeout_sec ?? 600;
+    }
+
+    if (!skipJobSync) {
+      const latest = st.rigging?.latest_job || null;
+      renderRigJob(latest);
+      if (latest && latest.status === "running") {
+        startRigPolling(latest.job_id);
+      } else {
+        stopRigPolling();
+      }
+    }
   } catch (e) {
     box.textContent = `파이프라인 상태 조회 오류: ${e.message}`;
   }
@@ -437,6 +606,109 @@ function bindEvents() {
       flash("appearanceStatus", `저장 실패: ${e.message}`);
     }
   };
+
+  if ($("rig-sourceKind")) {
+    $("rig-sourceKind").onchange = () => {
+      const kind = $("rig-sourceKind").value;
+      const srcInput = $("rig-sourcePath");
+      const modeSel = $("rig-mode");
+      if (kind === "image") {
+        if (srcInput) srcInput.placeholder = "예: C:\\art\\character.png 또는 character.jpg";
+        if (modeSel) modeSel.value = "live2d-from-image + psd2live";
+      } else if (kind === "parts_dir") {
+        if (srcInput) srcInput.placeholder = `예: character-pack/${state.packId}/appearance/parts`;
+      } else {
+        if (srcInput) srcInput.placeholder = "예: C:\\art\\character.psd";
+        if (modeSel) modeSel.value = "psd2live";
+      }
+    };
+  }
+  if ($("fillPackPartsPathBtn")) {
+    $("fillPackPartsPathBtn").onclick = () => {
+      if ($("rig-sourceKind")) $("rig-sourceKind").value = "parts_dir";
+      if ($("rig-sourcePath")) $("rig-sourcePath").value = `character-pack/${state.packId}/appearance/parts`;
+    };
+  }
+  if ($("savePipelineConfigBtn")) {
+    $("savePipelineConfigBtn").onclick = async () => {
+      try {
+        const res = await api("/api/pipeline/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            psd2live_cmd: ($("rig-psd2liveCmd")?.value || "").trim(),
+            live2d_from_image_dir: ($("rig-l2iDir")?.value || "").trim(),
+            output_dir: ($("rig-outputDir")?.value || "").trim(),
+            timeout_sec: Number($("rig-timeoutSec")?.value || 600),
+          }),
+        });
+        renderRigToolBadges(res.tools);
+        flash("pipelineConfigStatus", "도구 설정 저장 및 상태 갱신 완료!");
+        await loadPipelineStatus({ skipJobSync: true });
+      } catch (e) {
+        flash("pipelineConfigStatus", `설정 저장 실패: ${e.message}`, 7000);
+      }
+    };
+  }
+  if ($("refreshPipelineBtn")) {
+    $("refreshPipelineBtn").onclick = async () => {
+      await loadPipelineStatus({ skipJobSync: true });
+      flash("pipelineConfigStatus", "외부 도구 상태를 다시 점검했습니다.");
+    };
+  }
+  if ($("startRigBtn")) {
+    $("startRigBtn").onclick = async () => {
+      const sourcePath = ($("rig-sourcePath")?.value || "").trim();
+      const mode = $("rig-mode")?.value || "psd2live";
+      const alertBox = $("rigAlertBox");
+      if (!sourcePath) {
+        if (alertBox) {
+          alertBox.className = "rig-alert warn";
+          alertBox.textContent = "원본 파일(.psd/.png/.jpg) 또는 2D 파츠 폴더 경로를 먼저 입력해 주세요.";
+        }
+        return;
+      }
+      if (alertBox) { alertBox.className = "rig-alert"; alertBox.textContent = ""; }
+      $("startRigBtn").disabled = true;
+      try {
+        const res = await api("/api/pipeline/rig/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            pack_id: state.packId,
+            source_path: sourcePath,
+            mode,
+          }),
+        });
+        renderRigJob(res.job);
+        startRigPolling(res.job.job_id);
+      } catch (e) {
+        $("startRigBtn").disabled = false;
+        if (alertBox) {
+          alertBox.className = "rig-alert err";
+          alertBox.textContent = `⚠️ 리깅 시작 실패: ${e.message}`;
+        }
+      }
+    };
+  }
+  if ($("cancelRigBtn")) {
+    $("cancelRigBtn").onclick = async () => {
+      if (!state.rigJobId) return;
+      $("cancelRigBtn").disabled = true;
+      try {
+        const res = await api(`/api/pipeline/rig/cancel/${encodeURIComponent(state.rigJobId)}`, {
+          method: "POST",
+        });
+        renderRigJob(res.job);
+      } catch (e) {
+        const alertBox = $("rigAlertBox");
+        if (alertBox) {
+          alertBox.className = "rig-alert err";
+          alertBox.textContent = `⚠️ 취소 요청 오류: ${e.message}`;
+        }
+      }
+    };
+  }
 
   $("voice-rate").oninput = (e) => { $("val-voiceRate").textContent = e.target.value; };
   $("saveVoiceBtn").onclick = async () => {

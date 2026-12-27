@@ -1,6 +1,13 @@
 {
   "recommended_rigging_path": "live2d-from-image + psd2live",
   "alternative_pipeline": "live2d-auto-pipeline (Mode D)",
+  "psd2live_cmd": "",
+  "psd2live_args_template": ["{input}", "{output}"],
+  "live2d_from_image_dir": "",
+  "live2d_from_image_cmd": "",
+  "live2d_from_image_args_template": [],
+  "output_dir": "",
+  "timeout_sec": 600,
   "repos": {
     "live2d_auto_pipeline": "https://github.com/CirnoOwO/live2d-auto-pipeline",
     "psd2live": "https://github.com/tsunehimatoi/psd2live",

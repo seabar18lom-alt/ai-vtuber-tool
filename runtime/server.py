@@ -1,4 +1,4 @@
-"""AI 버튜버 제작 툴 v2.0.0 — 런타임 서버 + 앱 설정 + 자동 업데이트 + 파이프라인/환경 진단 API."""
+"""AI 버튜버 제작 툴 v2.1.0 — 런타임 서버 + 앱 설정 + 자동 업데이트 + 파이프라인 리깅 실행기/환경 진단 API."""
 from __future__ import annotations
 
 import json
@@ -17,7 +17,16 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from check_env import run_checks
-from pipeline.live2d_bridge import inspect_pipeline_readiness
+from pipeline.live2d_bridge import (
+    cancel_rigging_job,
+    check_rigging_tools,
+    get_latest_rigging_job,
+    get_rigging_job_status,
+    inspect_pipeline_readiness,
+    save_pipeline_config,
+    start_rigging_job,
+    validate_pack_id,
+)
 from runtime.brain_router import check_ollama, generate_reply
 from runtime.lipsync import text_to_visemes
 from runtime.pack_loader import (
@@ -164,6 +173,13 @@ class UpdaterApplyRequest(BaseModel):
     force_check: bool = True
 
 
+class RigStartRequest(BaseModel):
+    pack_id: str = "aki"
+    source_path: str
+    mode: str = "psd2live"
+    options: Optional[Dict[str, Any]] = None
+
+
 @app.get("/")
 async def index():
     return FileResponse(str(FRONTEND_DIR / "index.html"))
@@ -256,8 +272,79 @@ async def api_check_env(request: Request, pack: str = "aki", check_remote: bool 
 
 @app.get("/api/pipeline/status")
 async def api_pipeline_status(pack: str = "aki"):
-    pid = safe_pack_id(pack)
-    return await run_in_threadpool(inspect_pipeline_readiness, pid)
+    try:
+        pid = validate_pack_id(pack)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return await run_in_threadpool(inspect_pipeline_readiness, pid, resolve_app_dir())
+
+
+@app.post("/api/pipeline/config")
+async def api_pipeline_save_config(payload: Dict[str, Any]):
+    try:
+        app_dir = resolve_app_dir()
+        saved = await run_in_threadpool(save_pipeline_config, payload, app_dir)
+        tools = await run_in_threadpool(check_rigging_tools, app_dir)
+        logger.info(
+            "리깅 파이프라인 도구 설정 저장 완료 (psd2live=%s, timeout=%s)",
+            bool(tools.get("psd2live")),
+            saved.get("timeout_sec"),
+        )
+        return {"ok": True, "config": tools.get("config", saved), "tools": tools}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.exception("파이프라인 설정 저장 실패")
+        raise HTTPException(status_code=500, detail=f"파이프라인 설정 저장 실패: {exc}")
+
+
+@app.post("/api/pipeline/rig/start")
+async def api_pipeline_rig_start(req: RigStartRequest):
+    try:
+        job = await run_in_threadpool(
+            start_rigging_job,
+            req.pack_id,
+            req.source_path,
+            req.mode,
+            req.options,
+            base_dir=resolve_app_dir(),
+        )
+        logger.info("리깅 작업 시작 job_id=%s pack=%s mode=%s", job["job_id"], job["pack_id"], job["mode"])
+        return {"ok": True, "job": job}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        logger.exception("리깅 작업 시작 실패")
+        raise HTTPException(status_code=500, detail=f"리깅 작업 시작 실패: {exc}")
+
+
+@app.get("/api/pipeline/rig/status/{job_id}")
+async def api_pipeline_rig_status(job_id: str):
+    job = get_rigging_job_status(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"리깅 작업을 찾을 수 없습니다: {job_id}")
+    return {"ok": True, "job": job}
+
+
+@app.post("/api/pipeline/rig/cancel/{job_id}")
+async def api_pipeline_rig_cancel(job_id: str):
+    job = await run_in_threadpool(cancel_rigging_job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"리깅 작업을 찾을 수 없습니다: {job_id}")
+    logger.info("리깅 작업 취소 요청 job_id=%s status=%s", job_id, job.get("status"))
+    return {"ok": True, "job": job}
+
+
+@app.get("/api/pipeline/rig/latest")
+async def api_pipeline_rig_latest(pack: Optional[str] = None):
+    try:
+        pid = validate_pack_id(pack) if pack else None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    job = get_latest_rigging_job(pid)
+    return {"ok": True, "job": job}
 
 
 @app.get("/api/logs/recent")
