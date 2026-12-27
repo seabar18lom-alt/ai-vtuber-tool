@@ -1,4 +1,4 @@
-"""AI-Agent-Runtime.exe v3.0.3 — 초경량 실행기 진입점 (매니저 창 + 프리셋별 워커 프로세스).
+"""AI-Agent-Runtime.exe v3.1.0 — 초경량 실행기 진입점 (매니저 창 + 프리셋별 워커 프로세스).
 
 - 매니저: 프리셋 카드 목록 · 선택 전환 실행 · 다중 동시 실행(자원 검사·확인) · 호출어 1개 정책.
 - 워커: `--worker <preset_id> --port <18100~> --worker-dir <Runtime/workers/<id>>` 로 뜨는 독립 프로세스.

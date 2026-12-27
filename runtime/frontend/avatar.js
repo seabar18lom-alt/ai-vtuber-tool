@@ -1,4 +1,4 @@
-/* 공용 2D 파츠 렌더러 v3.0.3 — layout(원본 캔버스 좌표 레이어) 데이터 주도 렌더링 + 부드러운 중간 프레임·보간 애니메이션 엔진
+/* 공용 2D 파츠 렌더러 v3.1.0 — layout(원본 캔버스 좌표 레이어) 데이터 주도 렌더링 + 부드러운 중간 프레임·보간 애니메이션 엔진
    - rigging.layout 이 있으면 각 레이어를 layout.layers[i].rect {x,y,w,h} (원본 캔버스 좌표) 그대로 그린다.
    - layout 이 없는 옛 팩(사용자 커스텀 팩 등)은 v2.2.0 하드코딩 좌표 폴백을 그대로 사용한다. */
 window.AvatarRenderer = class AvatarRenderer {

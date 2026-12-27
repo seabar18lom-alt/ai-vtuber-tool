@@ -335,7 +335,7 @@ class TestV302AppearanceRepair(unittest.TestCase):
     def test_installers_ship_missing_aki_appearance_without_overwrite(self):
         for name in ("setup_suite.iss", "setup_runtime.iss"):
             text = (ROOT_DIR / "installer" / name).read_text(encoding="utf-8-sig")
-            self.assertIn('#define AppVersion "3.0.3"', text)
+            self.assertIn('#define AppVersion "3.1.0"', text)
             line = next(
                 (ln for ln in text.splitlines() if 'Source: "{#RuntimeStageDir}\\seed\\aki\\appearance\\*"' in ln and "Source:" in ln),
                 "",

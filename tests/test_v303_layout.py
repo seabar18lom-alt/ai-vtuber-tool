@@ -445,7 +445,7 @@ class TestV303ChecklistAdvisoryAndSeed(unittest.TestCase):
 
     def test_version_and_docs_for_v303(self):
         from runtime.paths import APP_VERSION
-        self.assertEqual(APP_VERSION, "3.0.3")
+        self.assertEqual(APP_VERSION, "3.1.0")
         self.assertTrue((ROOT_DIR / "CHANGELOG_v3.0.3.md").is_file())
         self.assertTrue((ROOT_DIR / "docs" / "release-notes-v3.0.3.md").is_file())
         readme = (ROOT_DIR / "README.md").read_text(encoding="utf-8")

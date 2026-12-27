@@ -1,4 +1,4 @@
-"""공용 프리셋 저장소 계약 v1 (v3.0.3 — Studio 쓰기 / Runtime 읽기 전용).
+"""공용 프리셋 저장소 계약 v1 (v3.1.0 — Studio 쓰기 / Runtime 읽기 전용).
 
 한눈에 보는 계약:
 - 기본 폴더: `%LOCALAPPDATA%\\AI-VTuber-Tool\\Presets\\` (환경변수 `AI_VTUBER_PRESETS_DIR` 우선,
@@ -1214,7 +1214,7 @@ def build_preset_from_pack(
     description: str = "",
     wake_phrases: Optional[List[str]] = None,
     tags: Optional[List[str]] = None,
-    created_by: str = "AI-Character-Studio 3.0.3",
+    created_by: str = "AI-Character-Studio 3.1.0",
 ) -> Dict[str, Any]:
     """character-pack 레이아웃 폴더(또는 이미 완성된 프리셋 폴더)를 프리셋 계약 폴더로 변환해 out_dir 에 쓴다."""
     pid = validate_preset_id(preset_id)

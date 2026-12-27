@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-APP_VERSION = "3.0.3"
+APP_VERSION = "3.1.0"
 # v3.0.1: updater 기본값(auto_apply=true)을 1회 승계하기 위한 설정 개정 번호.
 # 예전 app_config.json 에는 이 키가 없고(=rev 1), auto_apply=false 가 '기본값'으로 저장돼 있다.
 UPDATER_DEFAULTS_REV = 2

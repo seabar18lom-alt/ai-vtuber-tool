@@ -1,4 +1,4 @@
-"""AI-Character-Studio v3.0.3 전용 API 라우터 (`/api/studio/*`, `/preset-assets/*`, `/api/studio/paint/*`).
+"""AI-Character-Studio v3.1.0 전용 API 라우터 (`/api/studio/*`, `/preset-assets/*`, `/api/studio/paint/*`).
 
 - 공용 프리셋 저장소(`shared.preset_store`)의 작업 사본(`Presets/.studio-work/<id>`)을 편집한다.
 - `save` 는 스테이징 → 원자적 교체(`save_work_copy`)로 `Presets/<id>` 에 저장한다.
@@ -402,6 +402,100 @@ def _clamp_float(val: Any, lo: float, hi: float, default: float) -> float:
     return max(lo, min(hi, f))
 
 
+_LAYOUT_GROUPS = {"body", "hair", "face", "eyes", "iris", "brow", "mouth", "blush", "fx", "static", "original"}
+
+
+def _sanitize_layout(lay_in: Dict[str, Any], work: Path) -> Dict[str, Any]:
+    """v3.1.0 — Studio 가 보낸 layout(레이어 rect·visible·z 등)을 검증해 안전한 값만 통과시킨다."""
+    if not isinstance(lay_in, dict):
+        raise PresetError("INVALID_VALUE", "layout 형식이 올바르지 않습니다.")
+    canvas_in = lay_in.get("canvas") if isinstance(lay_in.get("canvas"), dict) else {}
+    try:
+        cw = float(canvas_in.get("w", 1024)); ch = float(canvas_in.get("h", 1024))
+    except Exception:
+        raise PresetError("INVALID_VALUE", "layout.canvas 크기가 숫자가 아닙니다.")
+    if not (16 <= cw <= 8192 and 16 <= ch <= 8192):
+        raise PresetError("INVALID_VALUE", "layout.canvas 크기 범위를 벗어났습니다.")
+    layers_in = lay_in.get("layers")
+    if not isinstance(layers_in, list) or len(layers_in) > 200:
+        raise PresetError("INVALID_VALUE", "layout.layers 는 200개 이하의 목록이어야 합니다.")
+    parts_root = work / "appearance" / "parts"
+    clean_layers: List[Dict[str, Any]] = []
+    seen_ids = set()
+    for item in layers_in:
+        if not isinstance(item, dict):
+            continue
+        lid = re.sub(r"[^a-zA-Z0-9_.-]", "_", str(item.get("id") or "").strip())[:64]
+        if not lid or lid in seen_ids:
+            raise PresetError("INVALID_VALUE", f"layout 레이어 id 가 비었거나 중복입니다: {item.get('id')!r}")
+        seen_ids.add(lid)
+        rect_in = item.get("rect") if isinstance(item.get("rect"), dict) else {}
+        try:
+            x = _clamp_float(rect_in.get("x"), -8192.0, 8192.0, 0.0)
+            y = _clamp_float(rect_in.get("y"), -8192.0, 8192.0, 0.0)
+            w = _clamp_float(rect_in.get("w"), 1.0, 8192.0, 100.0)
+            h = _clamp_float(rect_in.get("h"), 1.0, 8192.0, 100.0)
+            z = _clamp_float(item.get("z"), -1000.0, 1000.0, 0.0)
+        except Exception:
+            raise PresetError("INVALID_VALUE", f"layout 레이어 {lid} 의 rect/z 가 숫자가 아닙니다.")
+        row: Dict[str, Any] = {
+            "id": lid,
+            "rect": {"x": round(x, 2), "y": round(y, 2), "w": round(w, 2), "h": round(h, 2)},
+            "z": round(z, 2),
+            "visible": bool(item.get("visible", True)),
+            "group": str(item.get("group") or "static") if str(item.get("group") or "static") in _LAYOUT_GROUPS else "static",
+            "opacity": round(_clamp_float(item.get("opacity", 1.0), 0.0, 1.0, 1.0), 3),
+        }
+        file_rel = str(item.get("file") or "").strip()
+        if file_rel:
+            rel = preset_store.safe_rel_path(file_rel, field="layout.file")
+            ok_file = (parts_root / rel).is_file() or (parts_root / "aki-live2d-parts-cut-common" / rel).is_file()
+            if not ok_file:
+                raise PresetError("MISSING_FILE", f"layout 레이어 파일이 없습니다: {lid} → {rel}")
+            row["file"] = rel
+        if item.get("sway") is not None:
+            row["sway"] = round(_clamp_float(item.get("sway"), -2.0, 2.0, 0.0), 3)
+        origin = item.get("origin_rect")
+        if isinstance(origin, dict):
+            try:
+                row["origin_rect"] = {
+                    "x": round(_clamp_float(origin.get("x"), -8192.0, 8192.0, 0.0), 2),
+                    "y": round(_clamp_float(origin.get("y"), -8192.0, 8192.0, 0.0), 2),
+                    "w": round(_clamp_float(origin.get("w"), 1.0, 8192.0, 100.0), 2),
+                    "h": round(_clamp_float(origin.get("h"), 1.0, 8192.0, 100.0), 2),
+                }
+            except Exception:
+                pass
+        if item.get("name"):
+            row["name"] = str(item["name"])[:60]
+        if item.get("locked"):
+            row["locked"] = True
+        ck = str(item.get("checklist_key") or "").strip()
+        if ck:
+            row["checklist_key"] = ck[:32]
+        clean_layers.append(row)
+    fit_in = lay_in.get("fit") if isinstance(lay_in.get("fit"), dict) else {}
+    pivot_in = lay_in.get("pivot") if isinstance(lay_in.get("pivot"), dict) else {}
+    out: Dict[str, Any] = {
+        "version": 1,
+        "coordinate_space": str(lay_in.get("coordinate_space") or "canvas")[:16],
+        "canvas": {"w": round(cw, 2), "h": round(ch, 2)},
+        "fit": {
+            "scale": round(_clamp_float(fit_in.get("scale", 1.0), 0.05, 12.0, 1.0), 4),
+            "offset_x": round(_clamp_float(fit_in.get("offset_x", 0.0), -8192.0, 8192.0, 0.0), 2),
+            "offset_y": round(_clamp_float(fit_in.get("offset_y", 0.0), -8192.0, 8192.0, 0.0), 2),
+        },
+        "pivot": {
+            "x": round(_clamp_float(pivot_in.get("x", cw / 2), -8192.0, 8192.0, cw / 2), 2),
+            "y": round(_clamp_float(pivot_in.get("y", ch * 0.62), -8192.0, 8192.0, ch * 0.62), 2),
+        },
+        "layers": clean_layers,
+    }
+    if lay_in.get("source"):
+        out["source"] = str(lay_in["source"])[:160]
+    return out
+
+
 def _apply_edits_to_work(preset_id: str, edits: Dict[str, Any]) -> None:
     """Studio 지능·외형 편집 payload 를 작업 사본 JSON 에 안전 병합한다(원시 키 저장 금지)."""
     work = _work_root() / preset_id
@@ -454,6 +548,10 @@ def _apply_edits_to_work(preset_id: str, edits: Dict[str, Any]) -> None:
                 rig[key] = str(app_edit[key])
         if "renderer_mode" in app_edit and str(app_edit["renderer_mode"]) in {"auto", "cut_parts", "vector"}:
             rig["renderer_mode"] = str(app_edit["renderer_mode"])
+        if isinstance(app_edit.get("layout"), dict):
+            # v3.1.0: Studio 레이어 편집(rect·visible·z·opacity·checklist_key) 저장 — 검증 후 rigging.json 에 기록
+            rig["layout"] = _sanitize_layout(app_edit["layout"], work)
+            rig["layout_version"] = 1
         if isinstance(app_edit.get("cut_parts_mapping"), dict):
             mapping = dict(rig.get("cut_parts_mapping") or {})
             for slot, rel in app_edit["cut_parts_mapping"].items():

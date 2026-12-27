@@ -1,4 +1,4 @@
-﻿; AI 버튜버 제작 툴 v3.0.3 — 통합(2프로그램) Inno Setup 6 인스톨러
+﻿; AI 버튜버 제작 툴 v3.1.0 — 통합(2프로그램) Inno Setup 6 인스톨러
 ; - 한 설치 파일로 완전히 별개인 두 프로그램을 각각 설치한다:
 ;     ① AI-Character-Studio.exe  → %LOCALAPPDATA%\Programs\AI-Character-Studio\
 ;     ② AI-Agent-Runtime.exe     → %LOCALAPPDATA%\Programs\AI-Agent-Runtime\
@@ -10,7 +10,7 @@
 ; - 제거 시 사용자 프리셋 폴더 Presets\ 는 절대 삭제하지 않고 보존한다.
 
 #ifndef AppVersion
-  #define AppVersion "3.0.3"
+  #define AppVersion "3.1.0"
 #endif
 
 #ifndef StudioStageDir

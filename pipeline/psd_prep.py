@@ -447,6 +447,7 @@ def get_layer_checklist(pack_id: str, base_dir: Path | None = None) -> Dict[str,
 
     # v3.0.3: layout(원본 좌표 레이어)이 있으면 그 레이어 id·파일도 체크리스트 근거로 센다.
     layout_tokens: List[str] = []
+    layout_assigned: Dict[str, List[str]] = {}
     try:
         rig_path = appearance_dir / "rigging.json"
         if rig_path.is_file():
@@ -456,8 +457,13 @@ def get_layer_checklist(pack_id: str, base_dir: Path | None = None) -> Dict[str,
                 for lay_item in lay["layers"]:
                     if isinstance(lay_item, dict) and lay_item.get("id"):
                         layout_tokens.append(f"layout:{str(lay_item.get('id')).lower()} {str(lay_item.get('file') or '').lower()}")
+                        ck = str(lay_item.get("checklist_key") or "").strip()
+                        if ck:
+                            # v3.1.0: 사용자가 Studio 레이어에서 필수 슬롯으로 직접 지정한 레이어
+                            layout_assigned.setdefault(ck, []).append(f"layout:{lay_item.get('id')} (지정)")
     except Exception:
         layout_tokens = []
+        layout_assigned = {}
 
     items: List[Dict[str, Any]] = []
     missing_keys: List[str] = []
@@ -482,6 +488,9 @@ def get_layer_checklist(pack_id: str, base_dir: Path | None = None) -> Dict[str,
         for tok in layout_tokens:
             if any(h in tok for h in hints):
                 sources.append(tok)
+        # 사용자가 레이어에서 직접 지정한 슬롯이 있으면 목록 맨 앞에(6개 제한에 잘리지 않게)
+        for tok in reversed(layout_assigned.get(key, [])):
+            sources.insert(0, tok)
         present = len(sources) > 0
         if not present:
             missing_keys.append(key)

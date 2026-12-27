@@ -1,4 +1,4 @@
-/* AI-Character-Studio v3.0.3 — 도킹형 제작툴 프론트엔드 (외형·리그·지능·설정·그리기 워크벤치 연동) */
+/* AI-Character-Studio v3.1.0 — 도킹형 제작툴 프론트엔드 (외형·리그·지능·설정·그리기 워크벤치 연동) */
 (() => {
   "use strict";
 
@@ -234,15 +234,93 @@
     const b = state.bundle || {};
     const slot = state.selectedSlot;
     const mapping = (b.appearance || {}).cut_parts_mapping || {};
-    const rel = mapping[slot] || "";
+    const l = layoutLayer(slot);
+    const rel = (l && l.file) || mapping[slot] || "";
     const files = (b.parts_status || {}).files || {};
     const url = files[rel] || "";
     if (!slot) { box.textContent = "파츠를 선택하세요."; return; }
+    const lay = layoutOf();
+    const hasOriginal = layoutLayers().some((x) => x && x.group === "original");
+    const layerHtml = lay && l ? `
+      <div class="layout-edit" style="margin-top:10px;border-top:1px solid rgba(255,255,255,0.08);padding-top:8px;">
+        <div class="sub-title" style="margin-bottom:4px;">🧩 레이어 편집 <span class="s-muted" style="font-weight:400;">(원본 캔버스 좌표 ${lay.canvas ? `${lay.canvas.w}×${lay.canvas.h}` : ""})</span></div>
+        <div class="s-muted" id="lay-meta" style="font-size:11px;margin-bottom:4px;"></div>
+        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:4px 6px;font-size:11.5px;">
+          <label>X <input id="lay-x" type="number" step="1" style="width:72px;" /></label>
+          <label>Y <input id="lay-y" type="number" step="1" style="width:72px;" /></label>
+          <label>W <input id="lay-w" type="number" step="1" min="4" style="width:72px;" /></label>
+          <label>H <input id="lay-h" type="number" step="1" min="4" style="width:72px;" /></label>
+          <label>Z(순서) <input id="lay-z" type="number" step="1" style="width:72px;" /></label>
+          <label>투명도 <input id="lay-opacity" type="range" min="0" max="1" step="0.05" style="width:72px;" /></label>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center;">
+          <label style="font-size:12px;"><input id="lay-visible" type="checkbox" style="width:auto;" /> 표시</label>
+          <button id="lay-zUp" class="btn small" type="button">▲ 위로</button>
+          <button id="lay-zDown" class="btn small" type="button">▼ 아래로</button>
+          <button id="lay-reset" class="btn small" type="button">↺ 원래 자리로</button>
+        </div>
+        <div style="margin-top:6px;font-size:11.5px;">
+          <label>필수 슬롯 지정(참고 체크리스트): <select id="lay-checklistKey" style="width:auto;">${LAYOUT_CHECKLIST_KEYS.map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("")}</select></label>
+        </div>
+        <div style="margin-top:6px;"><button id="restoreOriginalBtn" class="btn small" type="button">${hasOriginal ? "🖼 원본 이미지 레이어 복원/되돌리기" : "🖼 원본 레이어 없음(자동 분할 시 생성)"}</button></div>
+        <div id="layerEditStatus" class="s-muted" style="font-size:11px;margin-top:4px;">캔버스에서 레이어를 끌어 이동 · 선택 레이어 오른쪽 아래 모서리를 끌면 크기 조절 · 더블클릭은 그리기 창</div>
+      </div>` : (lay ? "" : `<div class="s-muted" style="margin-top:8px;font-size:11.5px;">이 프리셋에는 layout 이 없어 v2.2.0 하드코딩 좌표 폴백으로 렌더 중입니다. 자동 분할이나 같은 캔버스 레이어 가져오기로 원본 좌표 레이아웃을 만들 수 있습니다.</div>`);
     box.innerHTML = `${url ? `<img class="sel-thumb" src="${esc(url)}" alt="" />` : ""}
       <div><b>${esc(slot)}</b></div>
       <div class="s-muted">파일: ${esc(rel || "미매핑")}</div>
-      <div class="s-muted">상태: ${rel && url ? "연결됨" : "파츠 없음 — 그리기 창에서 새로 그리거나 자동 분할로 배치하세요"}</div>`;
-    $("viewportOverlay").textContent = slot ? `선택 파츠: ${slot} · 더블클릭하면 그리기 창으로 열립니다` : "";
+      <div class="s-muted">상태: ${rel && url ? "연결됨" : "파츠 없음 — 그리기 창에서 새로 그리거나 자동 분할로 배치하세요"}</div>
+      ${layerHtml}`;
+    $("viewportOverlay").textContent = slot ? `선택 파츠: ${slot} · 캔버스에서 드래그로 이동 · 더블클릭하면 그리기 창` : "";
+    if (lay && l) wireLayerInspector(l);
+  }
+
+  function wireLayerInspector(l) {
+    updateLayoutFields(l);
+    const rectNum = (id, key, min) => {
+      const el = $(id); if (!el) return;
+      el.onchange = () => {
+        const v = Number(el.value);
+        if (!Number.isFinite(v)) { updateLayoutFields(l); return; }
+        l.rect = l.rect || {};
+        l.rect[key] = (min !== undefined) ? Math.max(min, v) : v;
+        updateLayoutFields(l);
+        markLayerEdited("레이어 수정됨");
+      };
+    };
+    rectNum("lay-x", "x"); rectNum("lay-y", "y"); rectNum("lay-w", "w", 4); rectNum("lay-h", "h", 4);
+    if ($("lay-z")) $("lay-z").onchange = () => { const v = Number($("lay-z").value); if (Number.isFinite(v)) { l.z = v; markLayerEdited("순서(z) 수정됨"); renderPartsTree(); } };
+    if ($("lay-opacity")) $("lay-opacity").oninput = () => { l.opacity = Math.max(0, Math.min(1, Number($("lay-opacity").value))); markLayerEdited(); };
+    if ($("lay-visible")) $("lay-visible").onchange = () => { l.visible = !!$("lay-visible").checked; markLayerEdited(l.visible ? "표시" : "숨김"); refreshRendererLayout(); };
+    if ($("lay-zUp")) $("lay-zUp").onclick = () => stepLayerZ(l, +1);
+    if ($("lay-zDown")) $("lay-zDown").onclick = () => stepLayerZ(l, -1);
+    if ($("lay-reset")) $("lay-reset").onclick = () => {
+      const o = l.origin_rect || l.rect;
+      l.rect = { x: o.x, y: o.y, w: o.w, h: o.h };
+      updateLayoutFields(l); markLayerEdited("원래 자리로 되돌렸습니다");
+    };
+    if ($("lay-checklistKey")) $("lay-checklistKey").onchange = async () => {
+      const k = $("lay-checklistKey").value;
+      if (k) l.checklist_key = k; else delete l.checklist_key;
+      refreshRendererLayout(); setDirty(true);
+      try { const chk = await api(`/api/studio/checklist?pack=${encodeURIComponent(state.presetId)}`); renderChecklist(chk); } catch {}
+      flash("layerEditStatus", k ? "이 레이어를 필수 슬롯에 지정했습니다(참고 체크리스트)." : "필수 슬롯 지정을 해제했습니다.", 3000);
+    };
+    if ($("restoreOriginalBtn")) $("restoreOriginalBtn").onclick = restoreOriginalLayer;
+  }
+
+  function stepLayerZ(l, dir) {
+    const layers = layoutLayers().slice().sort((a, b) => (Number(a.z) || 0) - (Number(b.z) || 0));
+    const idx = layers.indexOf(l);
+    const other = layers[idx + dir];
+    if (other) {
+      const t = Number(l.z) || 0; l.z = Number(other.z) || 0; other.z = t;
+      if (l.z === other.z) { l.z = t + dir * 0.5; }
+    } else {
+      l.z = (Number(l.z) || 0) + dir * 1;
+    }
+    refreshRendererLayout(); setDirty(true);
+    updateLayoutFields(l); renderPartsTree();
+    flash("layerEditStatus", "순서(z) 변경됨", 2000);
   }
 
   function populateAppearanceForm() {
@@ -261,7 +339,7 @@
   }
 
   function collectAppearanceEdit() {
-    return {
+    const out = {
       eyeSize: Number($("rig-eyeSize").value),
       mouthSize: Number($("rig-mouthSize").value),
       headTilt: Number($("rig-headTilt").value),
@@ -269,6 +347,142 @@
       hairSway: Number($("rig-hairSway").value),
       blinkRate: Number($("rig-blinkRate").value),
     };
+    // v3.1.0: 레이어 편집(rect·visible·z·opacity·checklist_key) 결과도 함께 저장한다.
+    const lay = layoutOf();
+    if (lay) out.layout = JSON.parse(JSON.stringify(lay));
+    return out;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* v3.1.0 레이어(layout) 편집 — 캔버스 드래그 이동·모서리 크기·숨김·순서·원본 복원 */
+  /* ------------------------------------------------------------------ */
+  const LAYOUT_CHECKLIST_KEYS = [
+    ["", "지정 안 함"], ["face", "얼굴 베이스"], ["hair_front", "앞머리"], ["hair_back", "뒷머리"],
+    ["eye_white", "눈 흰자"], ["iris", "눈동자/홍채"], ["eyelid", "눈꺼풀/속눈썹"],
+    ["mouth_upper", "윗입술"], ["mouth_inner", "입 안쪽"], ["mouth_lower", "아랫입술"],
+    ["body", "몸통/의상"], ["expressions", "표정 파츠"],
+  ];
+  function layoutOf() { return (state.bundle && state.bundle.appearance && state.bundle.appearance.layout) || null; }
+  function layoutLayers() { const lay = layoutOf(); return lay && Array.isArray(lay.layers) ? lay.layers : []; }
+  function layoutLayer(slot) {
+    const list = layoutLayers();
+    if (Array.isArray(slot)) return slot.find((l) => l && l.id === state.selectedSlot) || null;
+    return list.find((l) => l && l.id === slot) || null;
+  }
+  function layoutTransform() {
+    const lay = layoutOf(); if (!lay) return null;
+    const cv = $("studioAvatarCanvas"); if (!cv) return null;
+    const W = cv.width, H = cv.height;
+    const cw = Number(lay.canvas && lay.canvas.w) || 1024, ch = Number(lay.canvas && lay.canvas.h) || 1024;
+    const fit = lay.fit || {};
+    const s = Math.min(W / cw, H / ch) * (Number(fit.scale) || 1);
+    if (!(s > 0)) return null;
+    return { W, H, cw, ch, s, ox: Number(fit.offset_x) || 0, oy: Number(fit.offset_y) || 0 };
+  }
+  function canvasToScreen(cx, cy, t) {
+    return [t.W / 2 + (cx - (t.cw / 2 + t.ox)) * t.s, t.H * 0.56 + (cy - (t.ch / 2 + t.oy)) * t.s];
+  }
+  function screenToCanvas(px, py, t) {
+    return [(px - t.W / 2) / t.s + t.cw / 2 + t.ox, (py - t.H * 0.56) / t.s + t.ch / 2 + t.oy];
+  }
+  function layerHitTest(cx, cy) {
+    const layers = layoutLayers().slice().sort((a, b) => (Number(b && b.z) || 0) - (Number(a && a.z) || 0));
+    for (const l of layers) {
+      if (!l || l.visible === false) continue;
+      const r = l.rect || {};
+      if (cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) return l;
+    }
+    return null;
+  }
+  function refreshRendererLayout() {
+    if (!state.renderer) return;
+    const lay = layoutOf();
+    if (lay) state.renderer.rigging.layout = lay;
+  }
+  function updateLayoutFields(l) {
+    if (!l || !$("lay-x")) return;
+    const r = l.rect || {};
+    const set = (id, v) => { if ($(id) && document.activeElement !== $(id)) $(id).value = Math.round(Number(v) * 100) / 100; };
+    set("lay-x", r.x || 0); set("lay-y", r.y || 0); set("lay-w", r.w || 0); set("lay-h", r.h || 0); set("lay-z", l.z || 0);
+    if ($("lay-opacity") && document.activeElement !== $("lay-opacity")) $("lay-opacity").value = l.opacity === undefined ? 1 : l.opacity;
+    if ($("lay-visible")) $("lay-visible").checked = l.visible !== false;
+    if ($("lay-checklistKey")) $("lay-checklistKey").value = l.checklist_key || "";
+    if ($("lay-meta")) $("lay-meta").textContent = `${l.id} · 그룹 ${l.group || "static"} · 파일 ${l.file || "(매핑)"}`;
+  }
+  function markLayerEdited(msg) {
+    refreshRendererLayout();
+    setDirty(true);
+    if (msg) flash("layerEditStatus", msg, 2500);
+  }
+  function bindCanvasLayerEditing() {
+    const cv = $("studioAvatarCanvas");
+    if (!cv) return;
+    cv.style.touchAction = "none";
+    cv.style.cursor = "crosshair";
+    let drag = null;
+    const clientToCanvasPx = (ev) => {
+      const rect = cv.getBoundingClientRect();
+      return [((ev.clientX - rect.left) / Math.max(rect.width, 1)) * cv.width, ((ev.clientY - rect.top) / Math.max(rect.height, 1)) * cv.height];
+    };
+    cv.addEventListener("pointerdown", (ev) => {
+      const t = layoutTransform(); if (!t) return;
+      const [px, py] = clientToCanvasPx(ev);
+      const [cx, cy] = screenToCanvas(px, py, t);
+      // 선택된 레이어의 오른쪽 아래 모서리(±12 화면px)면 크기 조절, 아니면 그 점의 최상위 레이어 선택 후 이동
+      let l = layoutLayer(state.selectedSlot);
+      if (l && l.visible !== false) {
+        const r = l.rect || {};
+        const [sx, sy] = canvasToScreen(r.x + r.w, r.y + r.h, t);
+        if (Math.abs(px - sx) <= 12 && Math.abs(py - sy) <= 12) {
+          drag = { mode: "resize", layer: l, startX: cx, startY: cy, rect: { ...r } };
+          cv.setPointerCapture && cv.setPointerCapture(ev.pointerId);
+          ev.preventDefault();
+          return;
+        }
+      }
+      const hit = layerHitTest(cx, cy);
+      if (!hit) return;
+      state.selectedSlot = hit.id;
+      renderPartsTree(); renderInspector();
+      drag = { mode: "move", layer: hit, startX: cx, startY: cy, rect: { ...(hit.rect || {}) } };
+      cv.setPointerCapture && cv.setPointerCapture(ev.pointerId);
+      ev.preventDefault();
+    });
+    cv.addEventListener("pointermove", (ev) => {
+      if (!drag) {
+        if (layoutOf()) {
+          const t = layoutTransform();
+          const [px, py] = clientToCanvasPx(ev);
+          const [cx, cy] = screenToCanvas(px, py, t);
+          cv.style.cursor = layerHitTest(cx, cy) ? "move" : "default";
+        }
+        return;
+      }
+      const t = layoutTransform(); if (!t) return;
+      const [px, py] = clientToCanvasPx(ev);
+      const [cx, cy] = screenToCanvas(px, py, t);
+      const dx = cx - drag.startX, dy = cy - drag.startY;
+      const l = drag.layer; l.rect = l.rect || {};
+      if (drag.mode === "move") { l.rect.x = Math.round((drag.rect.x + dx) * 10) / 10; l.rect.y = Math.round((drag.rect.y + dy) * 10) / 10; }
+      else { l.rect.w = Math.max(4, Math.round((drag.rect.w + dx) * 10) / 10); l.rect.h = Math.max(4, Math.round((drag.rect.h + dy) * 10) / 10); }
+      updateLayoutFields(l);
+      refreshRendererLayout();
+    });
+    const endDrag = () => { if (drag) { drag = null; setDirty(true); flash("layerEditStatus", "레이어 수정됨 — ‘외형 설정 저장’으로 저장하세요", 2500); } };
+    cv.addEventListener("pointerup", endDrag);
+    cv.addEventListener("pointercancel", endDrag);
+  }
+  function restoreOriginalLayer() {
+    const lay = layoutOf(); if (!lay) return;
+    const orig = layoutLayers().find((l) => l && l.group === "original");
+    if (!orig) { flash("layerEditStatus", "이 프리셋에는 원본 레이어가 없습니다(시트 자동 분할로 만든 경우 원본 레이어가 저장됩니다).", 4000); return; }
+    const restoring = orig.visible === false;
+    orig.visible = restoring;
+    layoutLayers().forEach((l) => { if (l && l !== orig) l.visible = !restoring; });
+    refreshRendererLayout();
+    setDirty(true);
+    renderPartsTree(); renderInspector();
+    flash("layerEditStatus", restoring ? "원본 이미지 레이어로 복원했습니다(분리 레이어는 숨김). 다시 누르면 분리 레이어로 돌아갑니다." : "분리 레이어로 되돌렸습니다.", 4000);
   }
 
   function renderPartsStatus(ps) {
@@ -949,7 +1163,7 @@
   }
   function showAbout() {
     const s = state.session || {};
-    banner(`AI-Character-Studio v${s.version || "3.0.3"} · 프리셋 폴더: ${s.presets_dir || "-"} · 작업 사본: ${s.work_root || "-"}`, 10000);
+    banner(`AI-Character-Studio v${s.version || "3.1.0"} · 프리셋 폴더: ${s.presets_dir || "-"} · 작업 사본: ${s.work_root || "-"}`, 10000);
   }
   function fillPartsPath() {
     const wr = (state.session && state.session.work_root) || "";
@@ -1267,6 +1481,7 @@
     state.renderer = new window.AvatarRenderer($("studioAvatarCanvas"), {});
     bindMenus();
     bindEvents();
+    bindCanvasLayerEditing();
     try {
       await loadSession();
       await loadAppConfig();

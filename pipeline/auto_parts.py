@@ -229,6 +229,100 @@ def update_rigging_mapping(appearance_dir: Path, updates: Dict[str, str]) -> Dic
     return merged
 
 
+# v3.1.0: 자동 분리 레이어의 그룹 분류(렌더러 variant 규칙과 동일한 이름 규칙)
+LAYOUT_GROUPS = ("body", "hair", "face", "eyes", "iris", "brow", "mouth", "blush", "fx", "static", "original")
+ORIGINAL_LAYER_ID = "original_source"
+
+
+def slot_group(slot: str) -> str:
+    s = str(slot or "")
+    if s.startswith("eyes_"):
+        return "eyes"
+    if s == "iris":
+        return "iris"
+    if s.startswith("brow_"):
+        return "brow"
+    if s.startswith("mouth_"):
+        return "mouth"
+    if s in ("blush", "blush_shy"):
+        return "blush"
+    if s in ("tear", "sparkle", "anger_mark", "tear_line", "sweat", "sparkle_big", "sparkle_silver", "sparkle_cross"):
+        return "fx"
+    if s.startswith("hair_"):
+        return "hair"
+    if s == "head_base":
+        return "body"
+    return "static"
+
+
+def write_layout(
+    appearance_dir: Path,
+    *,
+    canvas: Tuple[int, int],
+    layers: List[Dict[str, Any]],
+    coordinate_space: str = "source",
+    source: str = "",
+    force: bool = False,
+) -> Dict[str, Any]:
+    """v3.1.0 — rigging.json 에 원본 캔버스 좌표 보존 `layout` 을 원자적으로 기록한다.
+
+    - 이미 캘리브레이션된 캔버스 좌표 layout(예: 아키 1024 캔버스, coordinate_space="canvas")이 있으면
+      `force=True` 가 아닌 한 덮지 않는다(사용자 캘리브레이션 보호). 다른 키는 보존한다.
+    """
+    cw, ch = int(canvas[0]), int(canvas[1])
+    path = appearance_dir / "rigging.json"
+    rig = _read_json_dict(path)
+    existing = rig.get("layout") if isinstance(rig.get("layout"), dict) else None
+    existing_space = str((existing or {}).get("coordinate_space") or "canvas")
+    if existing and existing.get("layers") and existing_space == "canvas" and not force:
+        return {"written": False, "reason": "calibrated_layout_present", "layer_count": len(existing.get("layers") or [])}
+    clean_layers: List[Dict[str, Any]] = []
+    for idx, l in enumerate(layers):
+        if not isinstance(l, dict) or not l.get("id"):
+            continue
+        rect = l.get("rect") or {}
+        try:
+            x, y, w, h = float(rect["x"]), float(rect["y"]), float(rect["w"]), float(rect["h"])
+        except Exception:
+            continue
+        if w <= 0 or h <= 0:
+            continue
+        item: Dict[str, Any] = {
+            "id": str(l["id"]),
+            "file": str(l.get("file") or ""),
+            "rect": {"x": round(x, 2), "y": round(y, 2), "w": round(w, 2), "h": round(h, 2)},
+            "z": float(l.get("z", 10 + idx)),
+            "visible": bool(l.get("visible", True)),
+            "group": str(l.get("group") or slot_group(l["id"])),
+        }
+        if l.get("opacity") is not None:
+            item["opacity"] = round(float(l["opacity"]), 3)
+        if l.get("origin_rect") is not None:
+            item["origin_rect"] = l["origin_rect"]
+        if l.get("name"):
+            item["name"] = str(l["name"])
+        if l.get("sway") is not None:
+            item["sway"] = float(l["sway"])
+        if l.get("locked"):
+            item["locked"] = True
+        clean_layers.append(item)
+    layout: Dict[str, Any] = {
+        "version": 1,
+        "coordinate_space": coordinate_space,
+        "canvas": {"w": cw, "h": ch},
+        "fit": {"scale": 1.0, "offset_x": 0.0, "offset_y": 0.0},
+        "pivot": {"x": round(cw / 2.0, 2), "y": round(ch * 0.62, 2)},
+        "layers": clean_layers,
+    }
+    if source:
+        layout["source"] = str(source)[:160]
+    rig["layout"] = layout
+    rig["layout_version"] = 1
+    rig.setdefault("renderer_mode", "auto")
+    _atomic_write_json(path, rig)
+    return {"written": True, "layer_count": len(clean_layers), "canvas": {"w": cw, "h": ch}, "coordinate_space": coordinate_space}
+
+
 def _resolve_source_path(
     raw: str,
     app_dir: Path,
@@ -690,7 +784,9 @@ def split_sheet_to_pack(
     w, h = im.size
     out_root = appearance_dir / "parts" / "auto" / st
     assigned: List[Dict[str, Any]] = []
-    for slot, cell in zip(slots, cells):
+    layout_layers: List[Dict[str, Any]] = []
+    for idx, (slot, cell) in enumerate(zip(slots, cells)):
+        # v3.1.0 보수적 분리: 셀 경계를 자르지 않고 감지된 연결요소 전체 + padding 을 원본 좌표 그대로 떼어 낸다.
         x0 = max(0, int(cell["x0"]) - pad)
         y0 = max(0, int(cell["y0"]) - pad)
         x1 = min(w, int(cell["x1"]) + pad)
@@ -705,14 +801,54 @@ def split_sheet_to_pack(
         rel = f"auto/{st}/{slot}.png"
         target = out_root / f"{slot}.png"
         _atomic_write_bytes(target, raw)
+        rect = {"x": round(float(x0), 2), "y": round(float(y0), 2), "w": float(cw), "h": float(ch)}
         assigned.append({
             "slot": slot,
             "file": rel,
             "width": cw,
             "height": ch,
             "size_bytes": len(raw),
+            "x": x0,
+            "y": y0,
+            "origin_rect": rect,
             "url": f"/pack-assets/{pid}/appearance/parts/{rel}",
         })
+        layout_layers.append({
+            "id": slot,
+            "name": slot,
+            "file": rel,
+            "rect": rect,
+            "origin_rect": dict(rect),
+            "z": 10 + idx,
+            "visible": True,
+            "group": slot_group(slot),
+        })
+
+    # v3.1.0 비파괴 원본 레이어: 원본 이미지 픽셀을 그대로 보존한 레이어(기본 숨김 · 원클릭 복원용).
+    # 어떤 픽셀도 버리지 않는다 — 분리 결과가 마음에 안 들면 이 레이어를 켜서 원본 그대로 되살린다.
+    orig_rel = f"auto/{st}/_original/source.png"
+    orig_path = out_root / "_original" / "source.png"
+    orig_buf = io.BytesIO()
+    orig_save = im.convert("RGBA") if _has_transparency else im.convert("RGB")
+    orig_save.save(orig_buf, format="PNG")
+    orig_raw = orig_buf.getvalue()
+    _atomic_write_bytes(orig_path, orig_raw)
+    original_layer = {
+        "id": ORIGINAL_LAYER_ID,
+        "name": "원본 이미지(비파괴 보존)",
+        "file": orig_rel,
+        "rect": {"x": 0.0, "y": 0.0, "w": round(float(w), 2), "h": round(float(h), 2)},
+        "origin_rect": {"x": 0.0, "y": 0.0, "w": round(float(w), 2), "h": round(float(h), 2)},
+        "z": 0,
+        "visible": False,
+        "group": "original",
+        "locked": True,
+        "opacity": 1.0,
+    }
+    layout_res = write_layout(
+        appearance_dir, canvas=(w, h), layers=[original_layer] + layout_layers,
+        coordinate_space="source", source=src.name,
+    )
 
     mapping = update_rigging_mapping(appearance_dir, {a["slot"]: a["file"] for a in assigned})
     ps = inspect_appearance_parts(pid, base_dir=app_dir)
@@ -721,6 +857,15 @@ def split_sheet_to_pack(
         "slots_assigned": [a["slot"] for a in assigned],
         "mapping_count": len(mapping),
         "parts_status": ps,
+        "layout": layout_res,
+        "layout_written": bool(layout_res.get("written")),
+        "original_layer": original_layer,
+        "layout_note": (
+            "원본 좌표 보존 레이어로 저장했습니다. Studio 외형 스튜디오에서 레이어를 드래그·크기·숨김·순서 변경할 수 있고, "
+            "원본 이미지 레이어(숨김)를 켜면 원본 픽셀 그대로 복원됩니다."
+            if layout_res.get("written")
+            else "이 프리셋에는 이미 캘리브레이션된 layout 이 있어 덮지 않았습니다(파츠 매핑만 갱신)."
+        ),
     })
     return result_base
 
@@ -912,6 +1057,43 @@ def import_parts_source(
             raise AutoPartsError("NO_VALID_PNG", "매핑된 파일이 있지만 유효한 PNG 가 없어 배치하지 않았습니다.")
 
         full_map = update_rigging_mapping(appearance_dir, updates)
+
+        # v3.1.0: 미리 나눈 레이어 PNG 묶음이 모두 같은 캔버스 크기(원본 캔버스 레이어)면 원본 좌표를 보존해
+        #   layout 으로 저장한다. 크기가 제각각인 낱개 컷 파츠는 원본 위치 정보가 없으므로 좌표를 지어내지 않는다.
+        layout_res: Dict[str, Any] = {"written": False, "reason": "layers_not_same_canvas"}
+        sizes = {(a["width"], a["height"]) for a in assigned}
+        if len(sizes) == 1:
+            cw, ch = next(iter(sizes))
+            if 32 <= cw <= MAX_IMAGE_SIDE and 32 <= ch <= MAX_IMAGE_SIDE:
+                layers: List[Dict[str, Any]] = []
+                for idx, a in enumerate(assigned):
+                    png_path = out_root / f"{a['slot']}.png"
+                    try:
+                        layer_im = _load_rgba(png_path)
+                        bbox = layer_im.getbbox()
+                        if bbox:
+                            x0, y0, x1, y1 = bbox
+                            # 투명 여백만 잘라내고 픽셀은 그대로(위치는 rect 가 보존)
+                            trimmed = layer_im.crop(bbox)
+                            buf = io.BytesIO()
+                            trimmed.save(buf, format="PNG")
+                            raw = buf.getvalue()
+                            tw, th = validate_png_bytes(raw, max_bytes=MAX_AUTO_PART_PNG_BYTES)
+                            _atomic_write_bytes(png_path, raw)
+                            a["width"], a["height"] = tw, th
+                            a["origin_rect"] = {"x": float(x0), "y": float(y0), "w": float(tw), "h": float(th)}
+                        else:
+                            a["origin_rect"] = {"x": 0.0, "y": 0.0, "w": float(a["width"]), "h": float(a["height"])}
+                    except Exception:
+                        a["origin_rect"] = {"x": 0.0, "y": 0.0, "w": float(a["width"]), "h": float(a["height"])}
+                    layers.append({
+                        "id": a["slot"], "name": a["slot"], "file": a["file"],
+                        "rect": dict(a["origin_rect"]), "origin_rect": dict(a["origin_rect"]),
+                        "z": 10 + idx, "visible": True, "group": slot_group(a["slot"]),
+                    })
+                layout_res = write_layout(appearance_dir, canvas=(cw, ch), layers=layers,
+                                          coordinate_space="source", source=src.name)
+
         unmapped = len(pngs) - len(mapped)
         ps = inspect_appearance_parts(pid, base_dir=app_dir)
         return {
@@ -927,6 +1109,14 @@ def import_parts_source(
             "slots_assigned": [a["slot"] for a in assigned],
             "mapping_count": len(full_map),
             "parts_status": ps,
+            "layout": layout_res,
+            "layout_written": bool(layout_res.get("written")),
+            "layout_note": (
+                "같은 캔버스 크기의 레이어 PNG 로 인식해 원본 좌표를 보존했습니다(투명 여백만 잘라 rect 로 저장)."
+                if layout_res.get("written")
+                else "파츠 크기가 제각각이라 원본 위치를 알 수 없어 좌표를 만들지 않았습니다(슬롯 매핑만 갱신). "
+                     "원본 좌표를 보존하려면 같은 캔버스 크기의 레이어 PNG 묶음이나 시트 자동 분할을 사용하세요."
+            ),
         }
     finally:
         if temp_dir is not None and temp_dir.exists():

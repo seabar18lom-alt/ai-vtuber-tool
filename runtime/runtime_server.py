@@ -1,4 +1,4 @@
-"""AI-Agent-Runtime.exe v3.0.3 전용 서버 — 매니저 앱 + 프리셋 워커 앱.
+"""AI-Agent-Runtime.exe v3.1.0 전용 서버 — 매니저 앱 + 프리셋 워커 앱.
 
 Runtime 번들에는 `pipeline/`·PSD 파서·그리기 에디터·Studio 프론트엔드가 전혀 들어가지 않는다.
 이 모듈이 import 하는 것: fastapi/uvicorn/pydantic/httpx + runtime.{paths,preset_loader,worker_manager,
