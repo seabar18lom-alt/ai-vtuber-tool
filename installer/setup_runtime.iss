@@ -110,15 +110,63 @@ begin
   end;
 end;
 
+function Utf8ToUnicode(const S: AnsiString): String;
+var
+  I, N, Code: Integer;
+  B: Byte;
+begin
+  Result := '';
+  N := Length(S);
+  I := 1;
+  while I <= N do
+  begin
+    B := Ord(S[I]);
+    if B < $80 then
+    begin
+      Result := Result + Chr(B);
+      I := I + 1;
+    end
+    else if (B and $E0) = $C0 then
+    begin
+      if I + 1 > N then Exit;
+      Code := ((B and $1F) shl 6) or (Ord(S[I + 1]) and $3F);
+      Result := Result + Chr(Code);
+      I := I + 2;
+    end
+    else if (B and $F0) = $E0 then
+    begin
+      if I + 2 > N then Exit;
+      Code := ((B and $0F) shl 12) or ((Ord(S[I + 1]) and $3F) shl 6) or (Ord(S[I + 2]) and $3F);
+      Result := Result + Chr(Code);
+      I := I + 3;
+    end
+    else if (B and $F8) = $F0 then
+    begin
+      if I + 3 > N then Exit;
+      Code := ((B and $07) shl 18) or ((Ord(S[I + 1]) and $3F) shl 12) or ((Ord(S[I + 2]) and $3F) shl 6) or (Ord(S[I + 3]) and $3F);
+      Code := Code - $10000;
+      Result := Result + Chr($D800 + (Code shr 10)) + Chr($DC00 + (Code and $3FF));
+      I := I + 4;
+    end
+    else
+    begin
+      Result := Result + Chr(B);
+      I := I + 1;
+    end;
+  end;
+end;
+
 function ReadCustomPresetsDir(): String;
 var
   SettingsPath, Text, Key: String;
+  Raw: AnsiString;
   P, Q: Integer;
 begin
   Result := '';
   SettingsPath := ExpandConstant('{localappdata}\AI-VTuber-Tool\settings.json');
   if not FileExists(SettingsPath) then Exit;
-  if not LoadStringFromFile(SettingsPath, Text) then Exit;
+  if not LoadStringFromFile(SettingsPath, Raw) then Exit;
+  Text := Utf8ToUnicode(Raw);
   Key := '"presets_dir"';
   P := Pos(Key, Text);
   if P <= 0 then Exit;
