@@ -34,6 +34,7 @@ from runtime.paths import (
 DEFAULT_PRESERVE_PATHS = (
     "config/app_config.json",
     "character-pack",
+    "agent-presets",
     "logs",
     "outputs",
     ".env",

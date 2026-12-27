@@ -33,7 +33,11 @@ def apply_safety_filter(text: str, forbidden: List[str]) -> Tuple[str, bool]:
     return filtered, blocked
 
 
-def _build_system_prompt(character: Dict[str, Any], memory: Dict[str, Any]) -> str:
+def _build_system_prompt(
+    character: Dict[str, Any],
+    memory: Dict[str, Any],
+    knowledge_docs: List[Dict[str, Any]] | None = None,
+) -> str:
     name = character.get("display_name", "캐릭터")
     persona = character.get("persona_prompt", "")
     style = character.get("speech_style", "해요체, 1~2문장")
@@ -41,7 +45,7 @@ def _build_system_prompt(character: Dict[str, Any], memory: Dict[str, Any]) -> s
     summary = memory.get("summary", "")
 
     parts = [
-        f"너는 2D AI 버튜버 '{name}'이다.",
+        f"너는 AI 버튜버/에이전트 '{name}'이다.",
         f"말투 규칙: {style}",
         "답변 맨 앞에 반드시 감정 태그 하나를 붙인다. 사용 가능: [emotion:neutral], [emotion:happy], [emotion:shy], [emotion:surprised], [emotion:sad], [emotion:angry], [emotion:singing]",
     ]
@@ -51,6 +55,15 @@ def _build_system_prompt(character: Dict[str, Any], memory: Dict[str, Any]) -> s
         parts.append(f"안전/금지 규칙: {rules}")
     if summary:
         parts.append(f"대화 기억 요약: {summary}")
+    if knowledge_docs:
+        snippets: List[str] = []
+        for doc in knowledge_docs[:6]:
+            title = str(doc.get("title") or "문서").strip()
+            body = str(doc.get("content") or "").strip()
+            if body:
+                snippets.append(f"[{title}] {body[:500]}")
+        if snippets:
+            parts.append("참고 지식 문서:\n" + "\n".join(snippets))
     return "\n".join(parts)
 
 
@@ -83,6 +96,7 @@ async def generate_reply(user_text: str, pack: Dict[str, Any], force_no_api: boo
     character = pack.get("character", {})
     brain = pack.get("brain", {})
     memory = pack.get("memory", {})
+    knowledge_docs = pack.get("knowledge_docs") if isinstance(pack.get("knowledge_docs"), list) else None
     provider = brain.get("provider", "ollama")
 
     today = datetime.date.today().isoformat()
@@ -95,9 +109,10 @@ async def generate_reply(user_text: str, pack: Dict[str, Any], force_no_api: boo
     min_interval = float(brain.get("min_interval_sec", 2.0))
     est_cost_per_call = float(brain.get("estimated_cost_per_call_usd", 0.002))
 
-    api_key = (os.environ.get("VTUBER_API_KEY") or brain.get("api_key") or "").strip()
+    api_key_env = str(brain.get("api_key_env") or "VTUBER_API_KEY").strip() or "VTUBER_API_KEY"
+    api_key = (os.environ.get(api_key_env) or os.environ.get("VTUBER_API_KEY") or brain.get("api_key") or "").strip()
 
-    sys_prompt = _build_system_prompt(character, memory)
+    sys_prompt = _build_system_prompt(character, memory, knowledge_docs=knowledge_docs)
     history = (memory.get("history") or [])[-8:]
     messages = [{"role": "system", "content": sys_prompt}]
     for item in history:

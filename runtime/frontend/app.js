@@ -1,15 +1,26 @@
+/* AI 버튜버 제작 툴 v2.2.0 — 홈 런처 · 생성 공간 팝업(외형/지능 스튜디오) · 실행 공간(헤드리스/버튜버) · 자동 실행 UI */
 const state = {
   packId: "aki",
   pack: null,
+  packs: [],
+  presets: [],
+  activePreset: null,
+  editingPresetId: "",
+  editingKnowledgeDocs: [],
   ws: null,
-  renderer: null,
+  runRenderer: null,
+  studioRenderer: null,
+  canvasEditor: null,
   textOnly: false,
   appConfig: null,
   pendingUpdate: null,
   pipelineStatus: null,
   rigJobId: "",
   rigPollTimer: null,
+  isStudioPopup: false,
+  currentView: "home",
 };
+
 const $ = (id) => document.getElementById(id);
 
 function escapeHtml(str) {
@@ -17,7 +28,8 @@ function escapeHtml(str) {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function flash(id, msg, durationMs = 4500) {
@@ -42,8 +54,76 @@ async function api(url, opts = {}) {
   return res.json();
 }
 
-function speakBrowserFallback(text, visemes) {
-  if (visemes) state.renderer.playVisemes(visemes);
+function activeRenderers() {
+  return [state.runRenderer, state.studioRenderer].filter(Boolean);
+}
+
+/* --- 뷰 전환 & 생성 공간 별도 팝업 창 오픈 --- */
+function showView(viewName) {
+  const allowed = new Set(["home", "run", "studio", "settings"]);
+  const target = allowed.has(viewName) ? viewName : "home";
+  state.currentView = target;
+  document.querySelectorAll(".view-shell").forEach((el) => {
+    el.classList.toggle("active", el.id === `view-${target}`);
+  });
+  document.querySelectorAll("#mainTopNav .nav-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.view === target);
+  });
+  if (target === "studio" && state.canvasEditor) {
+    state.canvasEditor.loadFromServer().catch(() => {});
+    loadStudioChecklist().catch(() => {});
+  }
+  if (target === "run") {
+    loadPresets().catch(() => {});
+  }
+  if (target === "settings") {
+    loadAutostart().catch(() => {});
+  }
+}
+
+function showStudioTab(tabName) {
+  const target = tabName === "intelligence" ? "intelligence" : "appearance";
+  document.querySelectorAll("#studioTabs .tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.studioTab === target);
+  });
+  document.querySelectorAll("#view-studio .tab-panel").forEach((p) => {
+    p.classList.toggle("active", p.id === `studioTab-${target}`);
+  });
+}
+
+async function openCreationStudioPopup(tab = "appearance") {
+  // 이미 생성 스튜디오 팝업 창이라면 현재 창에서 탭만 전환
+  if (state.isStudioPopup) {
+    showView("studio");
+    showStudioTab(tab);
+    return;
+  }
+  // 1) pywebview 멀티 윈도우 API 우선
+  try {
+    if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.open_studio_popup === "function") {
+      const res = await window.pywebview.api.open_studio_popup(tab, state.packId);
+      if (res && res.ok) return;
+    }
+  } catch {}
+
+  // 2) 브라우저 별도 팝업 창 시도
+  const popupUrl = `/?view=studio&tab=${encodeURIComponent(tab)}&pack=${encodeURIComponent(state.packId)}`;
+  try {
+    const popup = window.open(popupUrl, "ai_vtuber_creation_studio", "width=1340,height=880,resizable=yes,scrollbars=yes");
+    if (popup && !popup.closed) {
+      popup.focus();
+      return;
+    }
+  } catch {}
+
+  // 3) 팝업 차단 시 인앱 스튜디오 뷰로 즉시 폴백
+  showView("studio");
+  showStudioTab(tab);
+}
+
+/* --- 음성 / 립싱크 / 채팅 --- */
+function speakBrowserFallback(text, visemes, playAvatar = true) {
+  if (playAvatar && visemes) activeRenderers().forEach((r) => r.playVisemes(visemes));
   if (!("speechSynthesis" in window)) return;
   try {
     window.speechSynthesis.cancel();
@@ -57,12 +137,12 @@ function speakBrowserFallback(text, visemes) {
   } catch {}
 }
 
-/** Bug #2 & #6: 실제 오디오 재생 시간(duration/currentTime)에 맞춰 립싱크하고, 오류/빈 오디오 시 브라우저 폴백 */
 function playSpeakAudio(msg) {
+  const playAvatar = msg.render_avatar !== false;
   if (msg.audio_url) {
     const audio = $("ttsAudio");
     audio.onloadedmetadata = () => {
-      if (isFinite(audio.duration) && audio.duration > 0) {
+      if (playAvatar && isFinite(audio.duration) && audio.duration > 0) {
         const durationMs = Math.round(audio.duration * 1000);
         if (state.ws && state.ws.readyState === WebSocket.OPEN) {
           state.ws.send(JSON.stringify({
@@ -74,25 +154,38 @@ function playSpeakAudio(msg) {
         }
       }
     };
-    audio.onerror = () => speakBrowserFallback(msg.text, msg.visemes);
+    audio.onerror = () => speakBrowserFallback(msg.text, msg.visemes, playAvatar);
     audio.src = msg.audio_url;
-    state.renderer.playVisemesWithAudio(msg.visemes, audio);
-    audio.play().catch(() => speakBrowserFallback(msg.text, msg.visemes));
+    if (playAvatar) activeRenderers().forEach((r) => r.playVisemesWithAudio(msg.visemes, audio));
+    audio.play().catch(() => speakBrowserFallback(msg.text, msg.visemes, playAvatar));
   } else if (msg.fallback_browser_tts) {
-    speakBrowserFallback(msg.text, msg.visemes);
-  } else if (msg.visemes) {
-    state.renderer.playVisemes(msg.visemes);
+    speakBrowserFallback(msg.text, msg.visemes, playAvatar);
+  } else if (playAvatar && msg.visemes) {
+    activeRenderers().forEach((r) => r.playVisemes(msg.visemes));
   }
 }
 
 function highlightEmotion(em) {
-  document.querySelectorAll("#emotionRow .chip").forEach((b) => {
+  document.querySelectorAll("#emotionRow .chip, #studioEmotionRow .chip").forEach((b) => {
     b.classList.toggle("active", b.dataset.emotion === em);
   });
 }
 
+function applyEmotionEverywhere(emotion, broadcast = true) {
+  activeRenderers().forEach((r) => r.setEmotion(emotion));
+  highlightEmotion(emotion);
+  if (broadcast) {
+    api("/api/emotion", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pack_id: state.packId, emotion }),
+    }).catch(() => {});
+  }
+}
+
 function appendChat(role, text, meta = "") {
   const box = $("chatLog");
+  if (!box) return;
   const div = document.createElement("div");
   div.className = `msg ${role}`;
   div.textContent = text;
@@ -116,32 +209,49 @@ function connectWS() {
       const msg = JSON.parse(evt.data);
       if (msg.pack_id && msg.pack_id !== state.packId) return;
       if (msg.type === "emotion") {
-        state.renderer.setEmotion(msg.emotion);
+        activeRenderers().forEach((r) => r.setEmotion(msg.emotion));
         highlightEmotion(msg.emotion);
       } else if (msg.type === "speak") {
-        state.renderer.setEmotion(msg.emotion);
+        activeRenderers().forEach((r) => r.setEmotion(msg.emotion));
         highlightEmotion(msg.emotion);
-        $("subtitleBox").textContent = msg.text;
-        $("lastEngineBadge").textContent = `엔진: ${msg.engine || "-"} · ${msg.latency_ms ?? "-"}ms`;
+        if ($("subtitleBox")) $("subtitleBox").textContent = msg.text;
+        if ($("lastEngineBadge")) $("lastEngineBadge").textContent = `엔진: ${msg.engine || "-"} · ${msg.latency_ms ?? "-"}ms`;
       }
     } catch {}
   };
   state.ws = ws;
 }
 
+/* --- 캐릭터 팩 로드 --- */
 async function loadPacksList() {
   const data = await api("/api/packs");
+  state.packs = data.packs || [];
   const sel = $("packSelect");
-  sel.innerHTML = "";
-  data.packs.forEach((p) => {
-    const opt = document.createElement("option");
-    opt.value = p.id;
-    opt.textContent = `${p.display_name} (${p.id})`;
-    sel.appendChild(opt);
-  });
-  sel.value = state.packId;
+  if (sel) {
+    sel.innerHTML = "";
+    state.packs.forEach((p) => {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = `${p.display_name} (${p.id})`;
+      sel.appendChild(opt);
+    });
+    sel.value = state.packId;
+  }
+  const intelPackSel = $("intel-appearancePack");
+  if (intelPackSel) {
+    const prev = intelPackSel.value;
+    intelPackSel.innerHTML = `<option value="">(없음 — 모습 없음/헤드리스 전용)</option>`;
+    state.packs.forEach((p) => {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = `${p.display_name} (${p.id})`;
+      intelPackSel.appendChild(opt);
+    });
+    if (prev) intelPackSel.value = prev;
+  }
 }
 
+/* --- Live2D 파이프라인 & 리깅 실행기 (v2.1.0 유지) --- */
 function stopRigPolling() {
   if (state.rigPollTimer) {
     clearTimeout(state.rigPollTimer);
@@ -215,13 +325,10 @@ function renderRigJob(job) {
     pill.classList.remove("active", "done", "failed", "canceled");
     const st = pill.dataset.stage;
     const idx = order.indexOf(st);
-    if (job.stage === "done") {
-      pill.classList.add("done");
-    } else if (job.stage === "failed") {
-      if (st === "done") pill.classList.add("failed");
-    } else if (job.stage === "canceled") {
-      if (st === "done") pill.classList.add("canceled");
-    } else if (curIdx >= 0) {
+    if (job.stage === "done") pill.classList.add("done");
+    else if (job.stage === "failed") { if (st === "done") pill.classList.add("failed"); }
+    else if (job.stage === "canceled") { if (st === "done") pill.classList.add("canceled"); }
+    else if (curIdx >= 0) {
       if (idx < curIdx) pill.classList.add("done");
       else if (idx === curIdx) pill.classList.add("active");
     }
@@ -298,49 +405,308 @@ async function loadPipelineStatus({ skipJobSync = false } = {}) {
     renderRigToolBadges(t);
 
     const cfg = t.config || {};
-    if ($("rig-psd2liveCmd") && document.activeElement !== $("rig-psd2liveCmd")) {
-      $("rig-psd2liveCmd").value = cfg.psd2live_cmd || "";
-    }
-    if ($("rig-l2iDir") && document.activeElement !== $("rig-l2iDir")) {
-      $("rig-l2iDir").value = cfg.live2d_from_image_dir || "";
-    }
-    if ($("rig-outputDir") && document.activeElement !== $("rig-outputDir")) {
-      $("rig-outputDir").value = cfg.output_dir || "";
-    }
-    if ($("rig-timeoutSec") && document.activeElement !== $("rig-timeoutSec")) {
-      $("rig-timeoutSec").value = cfg.timeout_sec ?? 600;
-    }
+    if ($("rig-psd2liveCmd") && document.activeElement !== $("rig-psd2liveCmd")) $("rig-psd2liveCmd").value = cfg.psd2live_cmd || "";
+    if ($("rig-l2iDir") && document.activeElement !== $("rig-l2iDir")) $("rig-l2iDir").value = cfg.live2d_from_image_dir || "";
+    if ($("rig-outputDir") && document.activeElement !== $("rig-outputDir")) $("rig-outputDir").value = cfg.output_dir || "";
+    if ($("rig-timeoutSec") && document.activeElement !== $("rig-timeoutSec")) $("rig-timeoutSec").value = cfg.timeout_sec ?? 600;
 
     if (!skipJobSync) {
       const latest = st.rigging?.latest_job || null;
       renderRigJob(latest);
-      if (latest && latest.status === "running") {
-        startRigPolling(latest.job_id);
-      } else {
-        stopRigPolling();
-      }
+      if (latest && latest.status === "running") startRigPolling(latest.job_id);
+      else stopRigPolling();
     }
   } catch (e) {
     box.textContent = `파이프라인 상태 조회 오류: ${e.message}`;
   }
 }
 
+/* --- 외형 스튜디오 체크리스트 --- */
+async function loadStudioChecklist() {
+  const box = $("studioChecklistBox");
+  const summary = $("checklistSummary");
+  if (!box) return;
+  try {
+    const chk = await api(`/api/studio/checklist?pack=${encodeURIComponent(state.packId)}`);
+    if (summary) {
+      const segMsg = chk.external_segmenter?.installed ? "외부 자동 분할 CLI 연결됨" : "외부 자동 분할 미설치 (수동 드로잉 지원)";
+      summary.textContent = `필수 레이어 ${chk.completed_count}/${chk.total_required} 충족 · ${segMsg}`;
+    }
+    box.innerHTML = (chk.required_layers || []).map((item) => {
+      const cls = item.present ? "chk-pill ok" : "chk-pill miss";
+      const icon = item.present ? "✓" : "○";
+      return `<div class="${cls}" title="${escapeHtml((item.sources || []).join(", ") || "미등록")}"><span>${escapeHtml(item.label)}</span><strong>${icon}</strong></div>`;
+    }).join("");
+  } catch (e) {
+    if (summary) summary.textContent = `체크리스트 조회 오류: ${e.message}`;
+  }
+}
+
+/* --- 에이전트 프리셋 CRUD & 실행 공간 --- */
+function renderKnowledgeDocsList() {
+  const box = $("intel-docsList");
+  if (!box) return;
+  if (!state.editingKnowledgeDocs.length) {
+    box.innerHTML = `<div style="font-size:12px;color:var(--muted);">연결된 참고 지식 문서가 없습니다.</div>`;
+    return;
+  }
+  box.innerHTML = "";
+  state.editingKnowledgeDocs.forEach((doc, idx) => {
+    const row = document.createElement("div");
+    row.className = "doc-item";
+    const info = document.createElement("div");
+    info.textContent = `📄 ${doc.title} — ${String(doc.content || "").slice(0, 70)}`;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn small danger";
+    del.textContent = "삭제";
+    del.onclick = () => {
+      state.editingKnowledgeDocs.splice(idx, 1);
+      renderKnowledgeDocsList();
+    };
+    row.appendChild(info);
+    row.appendChild(del);
+    box.appendChild(row);
+  });
+}
+
+function populateIntelFormFromPreset(preset) {
+  if (!preset) {
+    state.editingPresetId = "";
+    $("intel-presetId").value = "";
+    $("intel-presetId").disabled = false;
+    $("intel-presetName").value = "";
+    $("intel-presetDesc").value = "";
+    $("intel-presetMode").value = "vtuber";
+    $("intel-appearancePack").value = state.packId || "aki";
+    state.editingKnowledgeDocs = [];
+    renderKnowledgeDocsList();
+    return;
+  }
+  state.editingPresetId = preset.id;
+  $("intel-presetId").value = preset.id;
+  $("intel-presetId").disabled = true;
+  $("intel-presetName").value = preset.name || preset.id;
+  $("intel-presetDesc").value = preset.description || "";
+  $("intel-presetMode").value = preset.mode || "headless";
+  $("intel-appearancePack").value = preset.appearance_pack_id || "";
+
+  const p = preset.persona || {};
+  $("char-name").value = p.display_name || "";
+  $("char-style").value = p.speech_style || "";
+  $("char-prompt").value = p.persona_prompt || "";
+  $("char-safety").value = p.safety_rules || "";
+  $("char-forbidden").value = Array.isArray(p.forbidden) ? p.forbidden.join(", ") : "";
+
+  const m = preset.memory || {};
+  $("memory-summary").value = m.summary || "";
+  state.editingKnowledgeDocs = Array.isArray(preset.knowledge_docs) ? preset.knowledge_docs.map((d) => ({ ...d })) : [];
+  renderKnowledgeDocsList();
+
+  const b = preset.brain_profile || {};
+  $("brain-provider").value = b.provider || "ollama";
+  $("brain-ollamaUrl").value = b.ollama_url || "http://127.0.0.1:11434";
+  $("brain-model").value = b.model || "qwen2.5:7b";
+  $("brain-apiBaseUrl").value = b.api_base_url || "https://generativelanguage.googleapis.com/v1beta/openai";
+  $("brain-apiModel").value = b.api_model || "gemini-2.0-flash";
+  $("brain-apiKeyEnv").value = b.api_key_env || "VTUBER_API_KEY";
+  $("brain-callLimit").value = b.daily_call_limit ?? 50;
+  $("brain-costLimit").value = b.daily_cost_limit_usd ?? 0.5;
+  $("brain-minInterval").value = b.min_interval_sec ?? 2.0;
+
+  const v = preset.voice_profile || {};
+  $("voice-provider").value = v.provider || "edge_tts";
+  $("voice-model").value = v.model || "ko-KR-SunHiNeural";
+  $("voice-rate").value = v.rate ?? 1.05;
+  $("val-voiceRate").textContent = $("voice-rate").value;
+  $("voice-endpoint").value = v.local_endpoint || "http://127.0.0.1:9880";
+
+  const wl = preset.tools_whitelist || {};
+  $("perm-memoryRead").checked = wl.memory_read !== false;
+  $("perm-memoryWrite").checked = wl.memory_write !== false;
+  $("perm-knowledgeRead").checked = wl.knowledge_read !== false;
+  $("perm-ttsSpeak").checked = wl.tts_speak !== false;
+  $("perm-obsControl").checked = Boolean(wl.obs_control);
+  $("perm-webFetch").checked = Boolean(wl.web_fetch);
+  $("perm-fileRead").checked = Boolean(wl.file_read_workspace);
+}
+
+function applyActivePresetUI(active) {
+  state.activePreset = active || null;
+  const ws = $("runWorkspace");
+  const stage = $("runStageCard");
+  const title = $("runPanelTitle");
+  const modeBadge = $("runModeBadge");
+  const stopBtn = $("stopActivePresetBtn");
+  if (!ws || !stage) return;
+
+  if (!active) {
+    stage.style.display = "flex";
+    ws.classList.remove("headless-only");
+    if (title) title.textContent = `기본 캐릭터 팩 대화 (${state.pack?.character?.display_name || state.packId})`;
+    if (modeBadge) { modeBadge.textContent = "기본 버튜버 팩 모드"; modeBadge.className = "badge"; }
+    if (stopBtn) stopBtn.style.display = "none";
+    return;
+  }
+
+  const isHeadless = active.mode === "headless" || !active.render_avatar;
+  if (isHeadless) {
+    stage.style.display = "none";
+    ws.classList.add("headless-only");
+    if (title) title.textContent = `⚡ ${active.name} (모습 없음 · 헤드리스 에이전트)`;
+    if (modeBadge) { modeBadge.textContent = "헤드리스 실행 중 (경량 채팅/음성)"; modeBadge.className = "badge ok"; }
+  } else {
+    stage.style.display = "flex";
+    ws.classList.remove("headless-only");
+    if (title) title.textContent = `🎭 ${active.name} (버튜버 · OBS 실행 중)`;
+    if (modeBadge) { modeBadge.textContent = `버튜버/OBS 실행 중 · 팩: ${active.appearance_pack_id}`; modeBadge.className = "badge ok"; }
+  }
+  if (stopBtn) stopBtn.style.display = "inline-block";
+}
+
+function renderPresetCards() {
+  const grid = $("presetCardsGrid");
+  const homeBadge = $("homePresetCountBadge");
+  const intelSel = $("intel-presetSelect");
+  const autoSel = $("auto-presetId");
+
+  if (homeBadge) homeBadge.textContent = `프리셋 ${state.presets.length}개`;
+
+  if (intelSel) {
+    intelSel.innerHTML = `<option value="">-- 새 프리셋 작성 --</option>`;
+    state.presets.forEach((p) => {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = `${p.name} (${p.id})`;
+      intelSel.appendChild(opt);
+    });
+    if (state.editingPresetId) intelSel.value = state.editingPresetId;
+  }
+
+  if (autoSel) {
+    const prev = autoSel.value;
+    autoSel.innerHTML = `<option value="">(선택 안 함 — 홈 런처만 시작)</option>`;
+    state.presets.forEach((p) => {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = `${p.name} (${p.id} · ${p.mode})`;
+      autoSel.appendChild(opt);
+    });
+    if (prev) autoSel.value = prev;
+  }
+
+  if (!grid) return;
+  if (!state.presets.length) {
+    grid.innerHTML = `<div class="info-box" style="grid-column:1/-1;margin:0;">저장된 에이전트 프리셋이 없습니다. 위 <strong>⚡ 아키 기본 프리셋 추가</strong>를 누르거나 <strong>생성 공간 &gt; 지능 스튜디오</strong>에서 새 프리셋을 만들어 보세요.</div>`;
+    return;
+  }
+
+  grid.innerHTML = "";
+  state.presets.forEach((preset) => {
+    const isRunning = state.activePreset && state.activePreset.preset_id === preset.id;
+    const card = document.createElement("div");
+    card.className = `preset-card ${isRunning ? "running" : ""}`;
+
+    const modeSelId = `run-mode-${preset.id}`;
+    const hasPack = Boolean(preset.appearance_pack_id);
+    card.innerHTML =
+      `<div class="preset-head">` +
+      `  <div><strong>${escapeHtml(preset.name)}</strong><div class="preset-meta">ID: ${escapeHtml(preset.id)} · 외형팩: ${escapeHtml(preset.appearance_pack_id || "없음(헤드리스)")}</div></div>` +
+      `  <span class="badge ${isRunning ? "ok" : ""}">${isRunning ? "실행 중" : escapeHtml(preset.mode)}</span>` +
+      `</div>` +
+      `<div class="preset-meta">${escapeHtml(preset.description || "설명 없음")} · 두뇌: ${escapeHtml(preset.brain_profile?.provider || "ollama")} · 음성: ${escapeHtml(preset.voice_profile?.provider || "edge_tts")}</div>` +
+      `<div class="preset-actions">` +
+      `  <select id="${escapeHtml(modeSelId)}" style="width:auto;min-width:140px;padding:4px 8px;font-size:12px;">` +
+      `    <option value="headless" ${preset.mode === "headless" ? "selected" : ""}>모습 없음 · 헤드리스</option>` +
+      `    <option value="vtuber" ${preset.mode === "vtuber" ? "selected" : ""} ${hasPack ? "" : "disabled"}>버튜버 · OBS${hasPack ? "" : " (외형팩 필요)"}</option>` +
+      `  </select>` +
+      `  <button class="btn small ${isRunning ? "danger" : "ok"}" data-action="${isRunning ? "stop" : "start"}" type="button">${isRunning ? "⏹️ 중지" : "▶️ 실행"}</button>` +
+      `  <button class="btn small" data-action="edit" type="button">편집</button>` +
+      `</div>`;
+
+    const actBtn = card.querySelector('button[data-action="start"], button[data-action="stop"]');
+    actBtn.onclick = async () => {
+      try {
+        if (isRunning) {
+          await api(`/api/presets/${encodeURIComponent(preset.id)}/stop`, { method: "POST" });
+          applyActivePresetUI(null);
+          flash("runSpaceNotice", `'${preset.name}' 실행을 중지했습니다.`);
+        } else {
+          const chosenMode = $(modeSelId)?.value || preset.mode;
+          const res = await api(`/api/presets/${encodeURIComponent(preset.id)}/start`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ mode: chosenMode }),
+          });
+          if (res.active.appearance_pack_id && res.active.appearance_pack_id !== state.packId) {
+            await loadPack(res.active.appearance_pack_id);
+          }
+          applyActivePresetUI(res.active);
+          $("chatLog").innerHTML = "";
+          (res.active.preset?.memory?.history || []).slice(-12).forEach((h) => appendChat(h.role, h.content, h.emotion ? `감정: ${h.emotion}` : ""));
+          flash("runSpaceNotice", `'${preset.name}'을(를) ${chosenMode === "headless" ? "모습 없음(헤드리스)" : "버튜버/OBS"} 모드로 실행했습니다!`);
+        }
+        renderPresetCards();
+      } catch (e) {
+        flash("runSpaceNotice", `실행 오류: ${e.message}`, 6000);
+      }
+    };
+
+    card.querySelector('button[data-action="edit"]').onclick = () => {
+      populateIntelFormFromPreset(preset);
+      openCreationStudioPopup("intelligence");
+    };
+
+    grid.appendChild(card);
+  });
+}
+
+async function loadPresets() {
+  const data = await api("/api/presets");
+  state.presets = data.presets || [];
+  applyActivePresetUI(data.active || null);
+  renderPresetCards();
+}
+
+/* --- PC 시작 시 자동 실행 설정 --- */
+async function loadAutostart() {
+  try {
+    const res = await api("/api/autostart");
+    if ($("auto-enabled")) $("auto-enabled").checked = Boolean(res.enabled);
+    if ($("auto-presetId")) $("auto-presetId").value = res.preset_id || "";
+    if ($("auto-minimized")) $("auto-minimized").checked = Boolean(res.minimized);
+    if ($("autostartBadge")) {
+      $("autostartBadge").textContent = res.registered ? "Windows 등록됨" : (res.supported ? "미등록" : "비-Windows 환경");
+      $("autostartBadge").className = `badge ${res.registered ? "ok" : "warn"}`;
+    }
+    if ($("homeAutostartSummary")) {
+      $("homeAutostartSummary").textContent = res.enabled
+        ? `켜짐 (프리셋: ${res.preset_id || "홈 런처"}${res.minimized ? ", 최소화 시작" : ""})`
+        : "꺼짐 (설정에서 켤 수 있습니다)";
+    }
+  } catch (e) {
+    if ($("homeAutostartSummary")) $("homeAutostartSummary").textContent = `확인 오류: ${e.message}`;
+  }
+}
+
+/* --- 팩 로드 --- */
 async function loadPack(packId) {
   state.packId = packId;
   const pack = await api(`/api/packs/${encodeURIComponent(packId)}`);
   state.pack = pack;
-  state.renderer.setPack(pack);
-  $("stagePackName").textContent = `캐릭터: ${pack.character?.display_name || packId}`;
+  activeRenderers().forEach((r) => r.setPack(pack));
+  if ($("stagePackName")) $("stagePackName").textContent = `캐릭터: ${pack.character?.display_name || packId}`;
+  if ($("packSelect")) $("packSelect").value = packId;
 
   const ps = pack.parts_status || {};
   const banner = $("partsWarningBanner");
   if (ps.warning) {
     banner.style.display = "block";
     banner.textContent = "⚠️ " + ps.warning;
-    $("partsStatusBox").innerHTML = `<strong>상태:</strong> 기본 벡터 폴백 중<br/>${escapeHtml(ps.warning)}`;
+    if ($("partsStatusBox")) $("partsStatusBox").innerHTML = `<strong>상태:</strong> 기본 벡터 폴백 중<br/>${escapeHtml(ps.warning)}`;
   } else {
     banner.style.display = "none";
-    $("partsStatusBox").innerHTML = `<strong>상태:</strong> 실제 2D 컷팅 파츠 연결됨 (${escapeHtml(ps.total_pngs)}장 로드 완료)<br/>위치: ${escapeHtml(ps.parts_dir)}`;
+    if ($("partsStatusBox")) $("partsStatusBox").innerHTML = `<strong>상태:</strong> 실제 2D 컷팅 파츠 연결됨 (${escapeHtml(ps.total_pngs)}장 로드 완료)<br/>위치: ${escapeHtml(ps.parts_dir)}`;
   }
 
   const a = pack.appearance || {};
@@ -349,90 +715,73 @@ async function loadPack(packId) {
     if (el && a[k] !== undefined) { el.value = a[k]; $(`val-${k}`).textContent = el.value; }
   });
 
-  const v = pack.voice || {};
-  $("voice-provider").value = v.provider || "edge_tts";
-  $("voice-model").value = v.model || "ko-KR-SunHiNeural";
-  $("voice-rate").value = v.rate ?? 1.05;
-  $("val-voiceRate").textContent = $("voice-rate").value;
-  $("voice-endpoint").value = v.local_endpoint || "http://127.0.0.1:9880";
+  if (!state.editingPresetId) {
+    const c = pack.character || {};
+    if ($("char-name")) $("char-name").value = c.display_name || "";
+    if ($("char-style")) $("char-style").value = c.speech_style || "";
+    if ($("char-prompt")) $("char-prompt").value = c.persona_prompt || "";
+    if ($("char-safety")) $("char-safety").value = c.safety_rules || "";
+    if ($("char-forbidden")) $("char-forbidden").value = Array.isArray(c.forbidden) ? c.forbidden.join(", ") : "";
+    const v = pack.voice || {};
+    if ($("voice-provider")) $("voice-provider").value = v.provider || "edge_tts";
+    if ($("voice-model")) $("voice-model").value = v.model || "ko-KR-SunHiNeural";
+    if ($("voice-rate")) { $("voice-rate").value = v.rate ?? 1.05; $("val-voiceRate").textContent = $("voice-rate").value; }
+    if ($("voice-endpoint")) $("voice-endpoint").value = v.local_endpoint || "http://127.0.0.1:9880";
+    const m = pack.memory || {};
+    if ($("memory-summary")) $("memory-summary").value = m.summary || "";
+  }
 
-  const c = pack.character || {};
-  $("char-name").value = c.display_name || "";
-  $("char-style").value = c.speech_style || "";
-  $("char-prompt").value = c.persona_prompt || "";
-  $("char-safety").value = c.safety_rules || "";
-  $("char-forbidden").value = Array.isArray(c.forbidden) ? c.forbidden.join(", ") : (c.forbidden || "");
-
-  const b = pack.brain || {};
-  $("brain-provider").value = b.provider || "ollama";
-  $("brain-ollamaUrl").value = b.ollama_url || "http://127.0.0.1:11434";
-  $("brain-model").value = b.model || "qwen2.5:7b";
-  $("brain-apiBaseUrl").value = b.api_base_url || "https://generativelanguage.googleapis.com/v1beta/openai";
-  $("brain-apiModel").value = b.api_model || "gemini-2.0-flash";
-  $("brain-apiKey").value = b.api_key || "";
-  $("brain-callLimit").value = b.daily_call_limit ?? 50;
-  $("brain-costLimit").value = b.daily_cost_limit_usd ?? 0.5;
-  $("brain-minInterval").value = b.min_interval_sec ?? 2.0;
-  const u = b.daily_usage || {};
-  $("usageInfo").textContent = `오늘 API 사용량: ${u.api_calls || 0}회 / $${Number(u.estimated_cost_usd || 0).toFixed(3)} (상한 ${b.daily_call_limit ?? 50}회 / $${b.daily_cost_limit_usd ?? 0.5})`;
-
-  const m = pack.memory || {};
-  $("memory-summary").value = m.summary || "";
-  $("chatLog").innerHTML = "";
-  (m.history || []).slice(-12).forEach((h) => appendChat(h.role, h.content, h.emotion ? `감정: ${h.emotion}` : ""));
+  if (!state.activePreset) {
+    $("chatLog").innerHTML = "";
+    ((pack.memory || {}).history || []).slice(-12).forEach((h) => appendChat(h.role, h.content, h.emotion ? `감정: ${h.emotion}` : ""));
+  }
   await loadPipelineStatus();
+  await loadStudioChecklist();
+  if (state.canvasEditor && state.currentView === "studio") {
+    await state.canvasEditor.loadFromServer().catch(() => {});
+  }
 }
 
+/* --- 앱 설정 / 업데이트 / 환경 점검 --- */
 async function loadAppConfig() {
   try {
     const cfg = await api("/api/app-config");
     state.appConfig = cfg;
     const upd = cfg.updater || {};
-    $("upd-enabled").checked = upd.enabled !== false;
-    $("upd-manifestUrl").value = upd.manifest_url || "https://api.github.com/repos/seabar18lom-alt/ai-vtuber-tool/releases/latest";
-    $("upd-tokenEnv").value = upd.token_env || "VTUBER_GITHUB_TOKEN";
-    $("upd-autoApply").checked = Boolean(upd.auto_apply);
+    if ($("upd-enabled")) $("upd-enabled").checked = upd.enabled !== false;
+    if ($("upd-manifestUrl")) $("upd-manifestUrl").value = upd.manifest_url || "https://api.github.com/repos/seabar18lom-alt/ai-vtuber-tool/releases/latest";
+    if ($("upd-tokenEnv")) $("upd-tokenEnv").value = upd.token_env || "VTUBER_GITHUB_TOKEN";
+    if ($("upd-autoApply")) $("upd-autoApply").checked = Boolean(upd.auto_apply);
   } catch (e) {
     flash("updaterStatus", `앱 설정 로드 실패: ${e.message}`, 6000);
   }
 }
 
 async function checkForUpdates({ silent = false } = {}) {
-  if (!silent) {
-    $("updaterStatus").textContent = "업데이트 확인 중...";
-  }
+  if (!silent && $("updaterStatus")) $("updaterStatus").textContent = "업데이트 확인 중...";
   try {
     const res = await api("/api/updater/check");
     if (res.has_update) {
       state.pendingUpdate = res;
-      $("updaterStatus").textContent = res.message;
-      $("applyUpdateBtn").style.display = "inline-block";
-      $("updateBannerText").textContent = `🚀 ${res.message} (character-pack · 설정 · 로그는 보존됩니다)`;
+      if ($("updaterStatus")) $("updaterStatus").textContent = res.message;
+      if ($("applyUpdateBtn")) $("applyUpdateBtn").style.display = "inline-block";
+      $("updateBannerText").textContent = `🚀 ${res.message} (character-pack · agent-presets · 설정 · 로그는 보존됩니다)`;
       $("updateBanner").style.display = "block";
-      if (state.appConfig?.updater?.auto_apply) {
-        await applyPendingUpdate({ skipConfirm: true });
-      }
+      if (state.appConfig?.updater?.auto_apply) await applyPendingUpdate({ skipConfirm: true });
     } else {
       state.pendingUpdate = null;
-      $("applyUpdateBtn").style.display = "none";
-      if (!silent) {
-        $("updaterStatus").textContent = res.message || "현재 최신 버전입니다.";
-      }
+      if ($("applyUpdateBtn")) $("applyUpdateBtn").style.display = "none";
+      if (!silent && $("updaterStatus")) $("updaterStatus").textContent = res.message || "현재 최신 버전입니다.";
     }
   } catch (e) {
-    if (!silent) {
-      $("updaterStatus").textContent = `업데이트 확인 오류: ${e.message}`;
-    }
+    if (!silent && $("updaterStatus")) $("updaterStatus").textContent = `업데이트 확인 오류: ${e.message}`;
   }
 }
 
 async function applyPendingUpdate({ skipConfirm = false } = {}) {
   const targetVer = state.pendingUpdate?.latest_version || "최신 버전";
   if (!skipConfirm) {
-    const ok = window.confirm(
-      `새 버전 ${targetVer}을(를) 다운로드·SHA-256 검증 후 적용할까요?\n` +
-      `(character-pack, config/app_config.json, logs는 보존됩니다)`
-    );
+    const ok = window.confirm(`새 버전 ${targetVer}을(를) 다운로드·SHA-256 검증 후 적용할까요?\n(character-pack, agent-presets, config/app_config.json, logs는 보존됩니다)`);
     if (!ok) return;
   }
   $("updaterStatus").textContent = "업데이트 다운로드 및 SHA-256 검증 중...";
@@ -459,6 +808,31 @@ async function applyPendingUpdate({ skipConfirm = false } = {}) {
   }
 }
 
+async function loadEnvCheck() {
+  const box = $("envCheckBox");
+  if (!box) return;
+  box.textContent = "환경 점검 실행 중...";
+  try {
+    const res = await api(`/api/check-env?pack=${encodeURIComponent(state.packId)}`);
+    const labelMap = { OK: "정상", WARN: "안내", FAIL: "실패" };
+    const rows = (res.checks || []).map((c) => {
+      const tag = labelMap[c.status] || c.status;
+      let html = `<div style="margin-bottom:4px;"><strong>[${escapeHtml(tag)}] ${escapeHtml(c.name)}:</strong> ${escapeHtml(c.detail)}`;
+      if (c.status !== "OK" && c.cause) html += `<div style="padding-left:14px;font-size:12px;color:var(--muted);">원인: ${escapeHtml(c.cause)}</div>`;
+      if (c.status !== "OK" && c.fix) html += `<div style="padding-left:14px;font-size:12px;color:var(--muted);">해결: ${escapeHtml(c.fix)}</div>`;
+      html += "</div>";
+      return html;
+    }).join("");
+    const summary = res.ok
+      ? `<div style="margin-top:6px;font-weight:600;color:#4ade80;">종합 결과: 통과 (바로 실행 가능)</div>`
+      : `<div style="margin-top:6px;font-weight:600;color:#f87171;">종합 결과: 실패 항목을 먼저 확인해 주세요.</div>`;
+    box.innerHTML = rows + summary;
+  } catch (e) {
+    box.textContent = `환경 점검 오류: ${e.message}`;
+  }
+}
+
+/* --- 채팅 전송 (활성 프리셋 우선, 헤드리스/버튜버 모드 분기) --- */
 async function sendChat() {
   const input = $("chatInput");
   const text = input.value.trim();
@@ -467,12 +841,22 @@ async function sendChat() {
   appendChat("user", text);
   $("runtimeNotice").textContent = "응답 생성 중...";
   try {
-    const res = await api("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pack_id: state.packId, text }),
-    });
-    appendChat("assistant", res.reply, `감정: ${res.emotion} · ${res.engine} · ${res.tts_provider} · ${res.latency_ms}ms`);
+    let res;
+    if (state.activePreset && state.activePreset.preset_id) {
+      res = await api(`/api/presets/${encodeURIComponent(state.activePreset.preset_id)}/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+    } else {
+      res = await api("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pack_id: state.packId, text }),
+      });
+    }
+    const modeTag = res.mode === "headless" ? "헤드리스" : `감정: ${res.emotion}`;
+    appendChat("assistant", res.reply, `${modeTag} · ${res.engine} · ${res.tts_provider} · ${res.latency_ms}ms`);
     $("runtimeNotice").textContent = res.notice || "";
     playSpeakAudio(res);
   } catch (e) {
@@ -483,10 +867,9 @@ async function sendChat() {
 function initMic() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const btn = $("micBtn");
+  if (!btn) return;
   if (state.textOnly || !SR) {
-    btn.onclick = () => {
-      $("runtimeNotice").textContent = "마이크 음성인식은 Chrome/Edge에서 지원됩니다. 지금은 텍스트 입력창으로 바로 테스트할 수 있습니다.";
-    };
+    btn.onclick = () => { $("runtimeNotice").textContent = "마이크 음성인식은 Chrome/Edge에서 지원됩니다. 텍스트 입력창으로 바로 대화할 수 있습니다."; };
     return;
   }
   const rec = new SR();
@@ -500,46 +883,40 @@ function initMic() {
     rec.start();
   };
   rec.onresult = (e) => { $("chatInput").value = e.results[0][0].transcript; sendChat(); };
-  rec.onerror = () => { $("runtimeNotice").textContent = "마이크 입력 오류 — 텍스트 모드로 계속 테스트할 수 있습니다."; };
+  rec.onerror = () => { $("runtimeNotice").textContent = "마이크 입력 오류 — 텍스트 모드로 계속 사용할 수 있습니다."; };
   rec.onend = () => { listening = false; btn.textContent = "🎤 말하기"; };
 }
 
-async function loadEnvCheck() {
-  const box = $("envCheckBox");
-  box.textContent = "환경 점검 실행 중...";
-  try {
-    const res = await api(`/api/check-env?pack=${encodeURIComponent(state.packId)}`);
-    const labelMap = { OK: "정상", WARN: "안내", FAIL: "실패" };
-    const rows = (res.checks || []).map((c) => {
-      const tag = labelMap[c.status] || c.status;
-      let html = `<div style="margin-bottom:4px;"><strong>[${escapeHtml(tag)}] ${escapeHtml(c.name)}:</strong> ${escapeHtml(c.detail)}`;
-      if (c.status !== "OK" && c.cause) {
-        html += `<div style="padding-left:14px;font-size:12px;color:var(--muted);">원인: ${escapeHtml(c.cause)}</div>`;
-      }
-      if (c.status !== "OK" && c.fix) {
-        html += `<div style="padding-left:14px;font-size:12px;color:var(--muted);">해결: ${escapeHtml(c.fix)}</div>`;
-      }
-      html += "</div>";
-      return html;
-    }).join("");
-    const summary = res.ok
-      ? `<div style="margin-top:6px;font-weight:600;color:#4ade80;">종합 결과: 통과 (바로 실행 가능)</div>`
-      : `<div style="margin-top:6px;font-weight:600;color:#f87171;">종합 결과: 실패 항목을 먼저 확인해 주세요.</div>`;
-    box.innerHTML = rows + summary;
-  } catch (e) {
-    box.textContent = `환경 점검 오류: ${e.message}`;
-  }
-}
-
+/* --- 이벤트 바인딩 --- */
 function bindEvents() {
-  document.querySelectorAll(".tab").forEach((t) => {
-    t.onclick = () => {
-      document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach((x) => x.classList.remove("active"));
-      t.classList.add("active");
-      $(`tab-${t.dataset.tab}`).classList.add("active");
+  // 홈 런처 & 상단 네비게이션
+  $("brandHomeBtn").onclick = () => showView("home");
+  $("homeOpenStudioCard").onclick = () => openCreationStudioPopup("appearance");
+  $("homeOpenRunCard").onclick = () => showView("run");
+  $("homeOpenSettingsBtn").onclick = () => showView("settings");
+  $("runOpenStudioBtn").onclick = () => openCreationStudioPopup("intelligence");
+
+  document.querySelectorAll("#mainTopNav .nav-pill").forEach((btn) => {
+    btn.onclick = () => {
+      if (btn.dataset.view === "studio") openCreationStudioPopup("appearance");
+      else showView(btn.dataset.view);
     };
   });
+
+  document.querySelectorAll("#studioTabs .tab").forEach((t) => {
+    t.onclick = () => showStudioTab(t.dataset.studioTab);
+  });
+
+  // 표정 단축키 1~6 (입력 필드에 포커스가 없을 때)
+  const emotionShortcuts = { "1": "neutral", "2": "happy", "3": "shy", "4": "surprised", "5": "sad", "6": "angry" };
+  window.addEventListener("keydown", (e) => {
+    const tag = (e.target && e.target.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (emotionShortcuts[e.key]) {
+      applyEmotionEverywhere(emotionShortcuts[e.key], true);
+    }
+  });
+
   $("packSelect").onchange = async (e) => {
     try {
       await loadPack(e.target.value);
@@ -548,43 +925,73 @@ function bindEvents() {
       flash("runtimeNotice", `팩 전환 실패: ${err.message}`);
     }
   };
-  $("copyObsBtn").onclick = async () => {
+
+  const copyObsUrl = async (btnEl) => {
     const url = `${location.origin}/obs?pack=${encodeURIComponent(state.packId)}`;
     try {
       await navigator.clipboard.writeText(url);
-      $("copyObsBtn").textContent = "복사됨!";
-      setTimeout(() => { $("copyObsBtn").textContent = "OBS 주소 복사"; }, 1800);
+      const orig = btnEl.textContent;
+      btnEl.textContent = "복사됨!";
+      setTimeout(() => { btnEl.textContent = orig; }, 1600);
     } catch {
       window.prompt("OBS 브라우저 소스 주소를 복사하세요:", url);
     }
   };
+  $("copyObsBtn").onclick = () => copyObsUrl($("copyObsBtn"));
+  $("studioCopyObsBtn").onclick = () => copyObsUrl($("studioCopyObsBtn"));
+
   $("topCheckUpdateBtn").onclick = async () => {
-    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x.dataset.tab === "setup"));
-    document.querySelectorAll(".tab-panel").forEach((x) => x.classList.toggle("active", x.id === "tab-setup"));
+    showView("settings");
     await checkForUpdates({ silent: false });
   };
   $("bannerApplyUpdateBtn").onclick = () => applyPendingUpdate({ skipConfirm: false });
   $("bannerDismissBtn").onclick = () => { $("updateBanner").style.display = "none"; };
 
-  document.querySelectorAll("#emotionRow .chip").forEach((btn) => {
-    btn.onclick = async () => {
-      try {
-        await api("/api/emotion", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pack_id: state.packId, emotion: btn.dataset.emotion }),
-        });
-      } catch (e) {
-        flash("runtimeNotice", `감정 변경 오류: ${e.message}`);
-      }
-    };
+  document.querySelectorAll("#emotionRow .chip, #studioEmotionRow .chip").forEach((btn) => {
+    btn.onclick = () => applyEmotionEverywhere(btn.dataset.emotion, true);
   });
-  $("sendBtn").onclick = sendChat;
-  $("chatInput").onkeydown = (e) => { if (e.key === "Enter") sendChat(); };
 
+  // 외형 스튜디오 배경 전환 & 실시간 테스트 슬라이더
+  $("studioBgMode").onchange = (e) => {
+    const mode = e.target.value;
+    if (state.studioRenderer) state.studioRenderer.setBackgroundMode(mode);
+    const wrap = $("studioStageWrap");
+    if (wrap) {
+      wrap.classList.remove("bg-transparent", "bg-chroma-green", "bg-chroma-blue");
+      if (mode === "transparent") wrap.classList.add("bg-transparent");
+      else if (mode === "chroma_green") wrap.classList.add("bg-chroma-green");
+      else if (mode === "chroma_blue") wrap.classList.add("bg-chroma-blue");
+    }
+  };
+  $("test-eyeOpen").oninput = (e) => {
+    const v = Number(e.target.value);
+    const auto = v < 0;
+    $("val-testEye").textContent = auto ? "자동" : v.toFixed(2);
+    if (state.studioRenderer) state.studioRenderer.setTestOverrides({ eyeOpen: auto ? null : v });
+  };
+  $("test-mouthOpen").oninput = (e) => {
+    const v = Number(e.target.value);
+    const auto = v < 0;
+    $("val-testMouth").textContent = auto ? "자동" : v.toFixed(2);
+    if (state.studioRenderer) state.studioRenderer.setTestOverrides({ mouthOpen: auto ? null : v });
+  };
+  $("test-headTilt").oninput = (e) => {
+    const v = Number(e.target.value);
+    $("val-testHead").textContent = String(v);
+    if (state.studioRenderer) state.studioRenderer.setTestOverrides({ headTilt: v });
+  };
+  $("resetTestOverridesBtn").onclick = () => {
+    $("test-eyeOpen").value = "-0.05"; $("val-testEye").textContent = "자동";
+    $("test-mouthOpen").value = "-0.05"; $("val-testMouth").textContent = "자동";
+    $("test-headTilt").value = "0"; $("val-testHead").textContent = "0";
+    if (state.studioRenderer) state.studioRenderer.clearTestOverrides();
+  };
+
+  // 리깅 슬라이더 & 저장
   ["eyeSize", "mouthSize", "headTilt", "breathAmount", "hairSway", "blinkRate"].forEach((k) => {
     $(`rig-${k}`).oninput = (e) => {
       $(`val-${k}`).textContent = e.target.value;
-      state.renderer.setRigging({ [k]: Number(e.target.value) });
+      activeRenderers().forEach((r) => r.setRigging({ [k]: Number(e.target.value) }));
     };
   });
   $("saveAppearanceBtn").onclick = async () => {
@@ -607,131 +1014,327 @@ function bindEvents() {
     }
   };
 
-  if ($("rig-sourceKind")) {
-    $("rig-sourceKind").onchange = () => {
-      const kind = $("rig-sourceKind").value;
-      const srcInput = $("rig-sourcePath");
-      const modeSel = $("rig-mode");
-      if (kind === "image") {
-        if (srcInput) srcInput.placeholder = "예: C:\\art\\character.png 또는 character.jpg";
-        if (modeSel) modeSel.value = "live2d-from-image + psd2live";
-      } else if (kind === "parts_dir") {
-        if (srcInput) srcInput.placeholder = `예: character-pack/${state.packId}/appearance/parts`;
-      } else {
-        if (srcInput) srcInput.placeholder = "예: C:\\art\\character.psd";
-        if (modeSel) modeSel.value = "psd2live";
-      }
-    };
-  }
-  if ($("fillPackPartsPathBtn")) {
-    $("fillPackPartsPathBtn").onclick = () => {
-      if ($("rig-sourceKind")) $("rig-sourceKind").value = "parts_dir";
-      if ($("rig-sourcePath")) $("rig-sourcePath").value = `character-pack/${state.packId}/appearance/parts`;
-    };
-  }
-  if ($("savePipelineConfigBtn")) {
-    $("savePipelineConfigBtn").onclick = async () => {
-      try {
-        const res = await api("/api/pipeline/config", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            psd2live_cmd: ($("rig-psd2liveCmd")?.value || "").trim(),
-            live2d_from_image_dir: ($("rig-l2iDir")?.value || "").trim(),
-            output_dir: ($("rig-outputDir")?.value || "").trim(),
-            timeout_sec: Number($("rig-timeoutSec")?.value || 600),
-          }),
-        });
-        renderRigToolBadges(res.tools);
-        flash("pipelineConfigStatus", "도구 설정 저장 및 상태 갱신 완료!");
-        await loadPipelineStatus({ skipJobSync: true });
-      } catch (e) {
-        flash("pipelineConfigStatus", `설정 저장 실패: ${e.message}`, 7000);
-      }
-    };
-  }
-  if ($("refreshPipelineBtn")) {
-    $("refreshPipelineBtn").onclick = async () => {
-      await loadPipelineStatus({ skipJobSync: true });
-      flash("pipelineConfigStatus", "외부 도구 상태를 다시 점검했습니다.");
-    };
-  }
-  if ($("startRigBtn")) {
-    $("startRigBtn").onclick = async () => {
-      const sourcePath = ($("rig-sourcePath")?.value || "").trim();
-      const mode = $("rig-mode")?.value || "psd2live";
-      const alertBox = $("rigAlertBox");
-      if (!sourcePath) {
-        if (alertBox) {
-          alertBox.className = "rig-alert warn";
-          alertBox.textContent = "원본 파일(.psd/.png/.jpg) 또는 2D 파츠 폴더 경로를 먼저 입력해 주세요.";
-        }
-        return;
-      }
-      if (alertBox) { alertBox.className = "rig-alert"; alertBox.textContent = ""; }
-      $("startRigBtn").disabled = true;
-      try {
-        const res = await api("/api/pipeline/rig/start", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            pack_id: state.packId,
-            source_path: sourcePath,
-            mode,
-          }),
-        });
-        renderRigJob(res.job);
-        startRigPolling(res.job.job_id);
-      } catch (e) {
-        $("startRigBtn").disabled = false;
-        if (alertBox) {
-          alertBox.className = "rig-alert err";
-          alertBox.textContent = `⚠️ 리깅 시작 실패: ${e.message}`;
-        }
-      }
-    };
-  }
-  if ($("cancelRigBtn")) {
-    $("cancelRigBtn").onclick = async () => {
-      if (!state.rigJobId) return;
-      $("cancelRigBtn").disabled = true;
-      try {
-        const res = await api(`/api/pipeline/rig/cancel/${encodeURIComponent(state.rigJobId)}`, {
-          method: "POST",
-        });
-        renderRigJob(res.job);
-      } catch (e) {
-        const alertBox = $("rigAlertBox");
-        if (alertBox) {
-          alertBox.className = "rig-alert err";
-          alertBox.textContent = `⚠️ 취소 요청 오류: ${e.message}`;
-        }
-      }
-    };
-  }
-
-  $("voice-rate").oninput = (e) => { $("val-voiceRate").textContent = e.target.value; };
-  $("saveVoiceBtn").onclick = async () => {
+  // PSD 준비: 외부 자동 분할 & rig_manifest.json 표준 내보내기
+  $("autoSegmentBtn").onclick = async () => {
+    const src = $("autoSegmentSource").value.trim();
+    if (!src) return flash("studioPrepStatus", "분할할 원본 이미지(.png/.jpg) 또는 .psd 경로를 입력하세요.", 5000);
+    flash("studioPrepStatus", "외부 자동 분할 CLI 실행 중...", 0);
     try {
-      const data = {
-        ...(state.pack.voice || {}),
-        provider: $("voice-provider").value,
-        model: $("voice-model").value.trim(),
-        rate: Number($("voice-rate").value),
-        local_endpoint: $("voice-endpoint").value.trim(),
-      };
-      state.pack = await api(`/api/packs/${encodeURIComponent(state.packId)}/voice`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+      const res = await api("/api/studio/auto-segment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pack_id: state.packId, source_path: src }),
       });
-      flash("voiceStatus", "목소리 설정 저장 완료!");
+      flash("studioPrepStatus", `자동 분할 완료! ${res.imported_count}개 레이어를 스튜디오에 등록했습니다.`);
+      await loadStudioChecklist();
+      if (state.canvasEditor) await state.canvasEditor.loadFromServer();
     } catch (e) {
-      flash("voiceStatus", `저장 실패: ${e.message}`);
+      flash("studioPrepStatus", `안내: ${e.message}`, 9000);
     }
   };
+  $("exportRigPackBtn").onclick = async () => {
+    try {
+      const res = await api("/api/studio/export-rig-pack", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pack_id: state.packId, allow_incomplete: true }),
+      });
+      const readyMsg = res.ready_for_psd2live ? "필수 레이어 11종 충족!" : `미충족 레이어 ${res.missing_required_layers.length}종`;
+      flash("studioPrepStatus", `rig_manifest.json 내보내기 완료 (${res.layer_count}개 레이어 · ${readyMsg}) → ${res.export_dir}`, 9000);
+    } catch (e) {
+      flash("studioPrepStatus", `내보내기 실패: ${e.message}`, 7000);
+    }
+  };
+
+  // 내장 HTML5 Canvas 에디터 버튼 바인딩
+  document.querySelectorAll(".ed-tool-btn").forEach((btn) => {
+    btn.onclick = () => {
+      if (!state.canvasEditor) return;
+      state.canvasEditor.tool = btn.dataset.tool;
+      document.querySelectorAll(".ed-tool-btn").forEach((x) => x.classList.toggle("primary", x === btn));
+    };
+  });
+  $("ed-color").oninput = (e) => { if (state.canvasEditor) state.canvasEditor.color = e.target.value; };
+  $("ed-size").oninput = (e) => { if (state.canvasEditor) state.canvasEditor.brushSize = Number(e.target.value); };
+  $("ed-opacity").oninput = (e) => { if (state.canvasEditor) state.canvasEditor.brushOpacity = Number(e.target.value); };
+  $("ed-undoBtn").onclick = () => state.canvasEditor?.undo();
+  $("ed-redoBtn").onclick = () => state.canvasEditor?.redo();
+  $("ed-zoomInBtn").onclick = () => { if (state.canvasEditor) { state.canvasEditor.zoom = Math.min(3, +(state.canvasEditor.zoom + 0.25).toFixed(2)); state.canvasEditor.render(); } };
+  $("ed-zoomOutBtn").onclick = () => { if (state.canvasEditor) { state.canvasEditor.zoom = Math.max(0.5, +(state.canvasEditor.zoom - 0.25).toFixed(2)); state.canvasEditor.render(); } };
+  $("ed-zoomResetBtn").onclick = () => { if (state.canvasEditor) { state.canvasEditor.zoom = 1; state.canvasEditor.panX = 0; state.canvasEditor.panY = 0; state.canvasEditor.render(); } };
+  $("ed-frameSlot").onchange = (e) => { if (state.canvasEditor) { state.canvasEditor.frameSlot = e.target.value; state.canvasEditor.render(); } };
+  $("ed-onionSkin").onchange = (e) => { if (state.canvasEditor) { state.canvasEditor.onionSkin = e.target.checked; state.canvasEditor.render(); } };
+  $("ed-saveFrameBtn").onclick = () => state.canvasEditor?.saveActiveFrame().catch((e) => flash("ed-status", `저장 오류: ${e.message}`, 6000));
+  $("ed-saveLayersBtn").onclick = () => state.canvasEditor?.saveLayerMetadata().catch((e) => flash("ed-status", `저장 오류: ${e.message}`, 6000));
+  $("ed-addLayerBtn").onclick = () => state.canvasEditor?.addLayer();
+  $("ed-dupLayerBtn").onclick = () => state.canvasEditor?.duplicateActiveLayer();
+  $("ed-delLayerBtn").onclick = () => state.canvasEditor?.deleteActiveLayer();
+  $("ed-upLayerBtn").onclick = () => state.canvasEditor?.moveActiveLayer(-1);
+  $("ed-downLayerBtn").onclick = () => state.canvasEditor?.moveActiveLayer(1);
+
+  // Live2D CLI 리깅 파이프라인 이벤트 (v2.1.0 유지)
+  $("rig-sourceKind").onchange = () => {
+    const kind = $("rig-sourceKind").value;
+    if (kind === "image") {
+      $("rig-sourcePath").placeholder = "예: C:\\art\\character.png 또는 character.jpg";
+      $("rig-mode").value = "live2d-from-image + psd2live";
+    } else if (kind === "parts_dir") {
+      $("rig-sourcePath").placeholder = `예: character-pack/${state.packId}/appearance/parts`;
+    } else {
+      $("rig-sourcePath").placeholder = "예: C:\\art\\character.psd";
+      $("rig-mode").value = "psd2live";
+    }
+  };
+  $("fillPackPartsPathBtn").onclick = () => {
+    $("rig-sourceKind").value = "parts_dir";
+    $("rig-sourcePath").value = `character-pack/${state.packId}/appearance/parts`;
+  };
+  $("savePipelineConfigBtn").onclick = async () => {
+    try {
+      const res = await api("/api/pipeline/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          psd2live_cmd: $("rig-psd2liveCmd").value.trim(),
+          live2d_from_image_dir: $("rig-l2iDir").value.trim(),
+          output_dir: $("rig-outputDir").value.trim(),
+          timeout_sec: Number($("rig-timeoutSec").value || 600),
+        }),
+      });
+      renderRigToolBadges(res.tools);
+      flash("pipelineConfigStatus", "도구 설정 저장 및 상태 갱신 완료!");
+      await loadPipelineStatus({ skipJobSync: true });
+    } catch (e) {
+      flash("pipelineConfigStatus", `설정 저장 실패: ${e.message}`, 7000);
+    }
+  };
+  $("refreshPipelineBtn").onclick = async () => {
+    await loadPipelineStatus({ skipJobSync: true });
+    flash("pipelineConfigStatus", "외부 도구 상태를 다시 점검했습니다.");
+  };
+  $("startRigBtn").onclick = async () => {
+    const sourcePath = $("rig-sourcePath").value.trim();
+    const mode = $("rig-mode").value || "psd2live";
+    const alertBox = $("rigAlertBox");
+    if (!sourcePath) {
+      alertBox.className = "rig-alert warn";
+      alertBox.textContent = "원본 파일(.psd/.png/.jpg) 또는 2D 파츠 폴더 경로를 먼저 입력해 주세요.";
+      return;
+    }
+    alertBox.className = "rig-alert";
+    alertBox.textContent = "";
+    $("startRigBtn").disabled = true;
+    try {
+      const res = await api("/api/pipeline/rig/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pack_id: state.packId, source_path: sourcePath, mode }),
+      });
+      renderRigJob(res.job);
+      startRigPolling(res.job.job_id);
+    } catch (e) {
+      $("startRigBtn").disabled = false;
+      alertBox.className = "rig-alert err";
+      alertBox.textContent = `⚠️ 리깅 시작 실패: ${e.message}`;
+    }
+  };
+  $("cancelRigBtn").onclick = async () => {
+    if (!state.rigJobId) return;
+    $("cancelRigBtn").disabled = true;
+    try {
+      const res = await api(`/api/pipeline/rig/cancel/${encodeURIComponent(state.rigJobId)}`, { method: "POST" });
+      renderRigJob(res.job);
+    } catch (e) {
+      $("rigAlertBox").className = "rig-alert err";
+      $("rigAlertBox").textContent = `⚠️ 취소 요청 오류: ${e.message}`;
+    }
+  };
+
+  // 지능 스튜디오 프리셋 CRUD & 도구/기억/지식문서
+  $("intel-presetSelect").onchange = (e) => {
+    const pid = e.target.value;
+    const found = state.presets.find((p) => p.id === pid) || null;
+    populateIntelFormFromPreset(found);
+  };
+  $("intel-newPresetBtn").onclick = () => {
+    $("intel-presetSelect").value = "";
+    populateIntelFormFromPreset(null);
+    flash("intelStatus", "새 에이전트 프리셋 작성 모드입니다.");
+  };
+  $("intel-appearancePack").onchange = (e) => {
+    if (!e.target.value) $("intel-presetMode").value = "headless";
+  };
+  $("intel-addDocBtn").onclick = () => {
+    const title = $("intel-docTitle").value.trim();
+    const content = $("intel-docContent").value.trim();
+    if (!title || !content) return flash("intelStatus", "지식 문서 제목과 본문을 모두 입력해 주세요.");
+    state.editingKnowledgeDocs.push({ title, content });
+    $("intel-docTitle").value = "";
+    $("intel-docContent").value = "";
+    renderKnowledgeDocsList();
+  };
+  $("intel-clearMemoryBtn").onclick = async () => {
+    if (!state.editingPresetId) return flash("intelStatus", "먼저 저장된 프리셋을 선택해 주세요.");
+    try {
+      const res = await api(`/api/presets/${encodeURIComponent(state.editingPresetId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memory: { summary: $("memory-summary").value.trim(), clear_history: true } }),
+      });
+      await loadPresets();
+      populateIntelFormFromPreset(res.preset);
+      flash("intelStatus", "프리셋 대화 기록을 초기화했습니다.");
+    } catch (e) {
+      flash("intelStatus", `초기화 실패: ${e.message}`);
+    }
+  };
+  $("intel-exportMemoryBtn").onclick = () => {
+    if (!state.editingPresetId) return flash("intelStatus", "먼저 저장된 프리셋을 선택해 주세요.");
+    location.href = `/api/presets/${encodeURIComponent(state.editingPresetId)}/memory/export`;
+  };
+  $("savePresetBtn").onclick = async () => {
+    const pid = $("intel-presetId").value.trim();
+    const name = $("intel-presetName").value.trim() || pid;
+    if (!pid) return flash("intelStatus", "프리셋 ID를 입력해 주세요 (예: aki-live).");
+    const payload = {
+      id: pid,
+      name,
+      description: $("intel-presetDesc").value.trim(),
+      mode: $("intel-presetMode").value,
+      appearance_pack_id: $("intel-appearancePack").value,
+      persona: {
+        display_name: $("char-name").value.trim() || name,
+        speech_style: $("char-style").value.trim(),
+        persona_prompt: $("char-prompt").value.trim(),
+        safety_rules: $("char-safety").value.trim(),
+        forbidden: $("char-forbidden").value.split(",").map((s) => s.trim()).filter(Boolean),
+      },
+      memory: { summary: $("memory-summary").value.trim() },
+      knowledge_docs: state.editingKnowledgeDocs,
+      brain_profile: {
+        provider: $("brain-provider").value,
+        ollama_url: $("brain-ollamaUrl").value.trim(),
+        model: $("brain-model").value.trim(),
+        api_base_url: $("brain-apiBaseUrl").value.trim(),
+        api_model: $("brain-apiModel").value.trim(),
+        api_key_env: $("brain-apiKeyEnv").value.trim() || "VTUBER_API_KEY",
+        daily_call_limit: Number($("brain-callLimit").value || 50),
+        daily_cost_limit_usd: Number($("brain-costLimit").value || 0.5),
+        min_interval_sec: Number($("brain-minInterval").value || 2.0),
+      },
+      voice_profile: {
+        provider: $("voice-provider").value,
+        model: $("voice-model").value.trim(),
+        rate: Number($("voice-rate").value || 1.05),
+        local_endpoint: $("voice-endpoint").value.trim(),
+      },
+      tools_whitelist: {
+        memory_read: $("perm-memoryRead").checked,
+        memory_write: $("perm-memoryWrite").checked,
+        knowledge_read: $("perm-knowledgeRead").checked,
+        tts_speak: $("perm-ttsSpeak").checked,
+        obs_control: $("perm-obsControl").checked,
+        web_fetch: $("perm-webFetch").checked,
+        file_read_workspace: $("perm-fileRead").checked,
+        raw_shell: false,
+      },
+    };
+    try {
+      const exists = state.presets.some((p) => p.id === pid.toLowerCase());
+      const res = exists
+        ? await api(`/api/presets/${encodeURIComponent(pid)}`, {
+            method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+          })
+        : await api("/api/presets", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+          });
+      await loadPresets();
+      populateIntelFormFromPreset(res.preset);
+      flash("intelStatus", `에이전트 프리셋 '${res.preset.name}' 저장 완료! 실행 공간에서 바로 실행할 수 있습니다.`);
+    } catch (e) {
+      flash("intelStatus", `프리셋 저장 실패: ${e.message}`, 7000);
+    }
+  };
+  $("intel-deletePresetBtn").onclick = async () => {
+    if (!state.editingPresetId) return flash("intelStatus", "삭제할 저장된 프리셋을 선택해 주세요.");
+    if (!window.confirm(`프리셋 '${state.editingPresetId}'을(를) 삭제할까요?`)) return;
+    try {
+      await api(`/api/presets/${encodeURIComponent(state.editingPresetId)}`, { method: "DELETE" });
+      await loadPresets();
+      populateIntelFormFromPreset(null);
+      flash("intelStatus", "프리셋을 삭제했습니다.");
+    } catch (e) {
+      flash("intelStatus", `삭제 실패: ${e.message}`);
+    }
+  };
+  $("savePackFromIntelBtn").onclick = async () => {
+    try {
+      await api(`/api/packs/${encodeURIComponent(state.packId)}/character`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(state.pack?.character || {}),
+          display_name: $("char-name").value.trim(),
+          speech_style: $("char-style").value.trim(),
+          persona_prompt: $("char-prompt").value.trim(),
+          safety_rules: $("char-safety").value.trim(),
+          forbidden: $("char-forbidden").value.split(",").map((s) => s.trim()).filter(Boolean),
+        }),
+      });
+      await api(`/api/packs/${encodeURIComponent(state.packId)}/voice`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(state.pack?.voice || {}),
+          provider: $("voice-provider").value,
+          model: $("voice-model").value.trim(),
+          rate: Number($("voice-rate").value || 1.05),
+          local_endpoint: $("voice-endpoint").value.trim(),
+        }),
+      });
+      flash("intelStatus", `캐릭터 팩 '${state.packId}'에 성격·목소리 동기화 완료!`);
+    } catch (e) {
+      flash("intelStatus", `팩 동기화 실패: ${e.message}`);
+    }
+  };
+
+  $("seedQuickPresetBtn").onclick = async () => {
+    try {
+      const id = `aki-live-${Date.now().toString(36).slice(-3)}`;
+      await api("/api/presets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id,
+          name: "아키 기본 버튜버",
+          description: "로컬 Ollama/오프라인 + Edge-TTS 빠른 시작 프리셋",
+          mode: "vtuber",
+          appearance_pack_id: state.packId || "aki",
+          persona: state.pack?.character || { display_name: "아키" },
+          voice_profile: state.pack?.voice || { provider: "edge_tts", model: "ko-KR-SunHiNeural", rate: 1.05 },
+        }),
+      });
+      await loadPresets();
+      flash("runSpaceNotice", "기본 버튜버 프리셋을 생성했습니다! 카드의 실행 버튼을 눌러 시작하세요.");
+    } catch (e) {
+      flash("runSpaceNotice", `생성 실패: ${e.message}`);
+    }
+  };
+  $("stopActivePresetBtn").onclick = async () => {
+    if (!state.activePreset) return;
+    await api(`/api/presets/${encodeURIComponent(state.activePreset.preset_id)}/stop`, { method: "POST" });
+    applyActivePresetUI(null);
+    renderPresetCards();
+    flash("runSpaceNotice", "에이전트 실행을 중지했습니다.");
+  };
+
+  // 음성/두뇌 테스트 & 채팅
+  $("voice-rate").oninput = (e) => { $("val-voiceRate").textContent = e.target.value; };
   $("testVoiceBtn").onclick = async () => {
     try {
       const res = await api("/api/speak-test", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pack_id: state.packId, text: $("voiceTestText").value.trim(), emotion: "happy" }),
       });
       playSpeakAudio(res);
@@ -740,27 +1343,6 @@ function bindEvents() {
       flash("voiceStatus", `음성 테스트 실패: ${e.message}`);
     }
   };
-
-  $("saveCharacterBtn").onclick = async () => {
-    try {
-      const data = {
-        ...(state.pack.character || {}),
-        display_name: $("char-name").value.trim(),
-        speech_style: $("char-style").value.trim(),
-        persona_prompt: $("char-prompt").value.trim(),
-        safety_rules: $("char-safety").value.trim(),
-        forbidden: $("char-forbidden").value.split(",").map((s) => s.trim()).filter(Boolean),
-      };
-      state.pack = await api(`/api/packs/${encodeURIComponent(state.packId)}/character`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
-      });
-      await loadPacksList();
-      flash("characterStatus", "성격 설정 저장 완료!");
-    } catch (e) {
-      flash("characterStatus", `저장 실패: ${e.message}`);
-    }
-  };
-
   $("checkOllamaBtn").onclick = async () => {
     $("ollamaStatus").textContent = "확인 중...";
     try {
@@ -770,46 +1352,31 @@ function bindEvents() {
       $("ollamaStatus").textContent = `확인 오류: ${e.message}`;
     }
   };
+  $("sendBtn").onclick = sendChat;
+  $("chatInput").onkeydown = (e) => { if (e.key === "Enter") sendChat(); };
 
-  /** Bug #7: 저장 전 최신 팩을 다시 조회해 stale history/daily_usage 덮어쓰기 방지 */
-  $("saveBrainBtn").onclick = async () => {
+  // 설정: PC 시작 시 자동 실행 · 환경 점검 · 업데이트 · 팩 관리
+  $("saveAutostartBtn").onclick = async () => {
     try {
-      const latest = await api(`/api/packs/${encodeURIComponent(state.packId)}`);
-      const brainData = {
-        ...(latest.brain || {}),
-        provider: $("brain-provider").value,
-        ollama_url: $("brain-ollamaUrl").value.trim(),
-        model: $("brain-model").value.trim(),
-        api_base_url: $("brain-apiBaseUrl").value.trim(),
-        api_model: $("brain-apiModel").value.trim(),
-        api_key: $("brain-apiKey").value.trim(),
-        daily_call_limit: Number($("brain-callLimit").value || 50),
-        daily_cost_limit_usd: Number($("brain-costLimit").value || 0.5),
-        min_interval_sec: Number($("brain-minInterval").value || 2.0),
-      };
-      const memData = {
-        ...(latest.memory || {}),
-        summary: $("memory-summary").value.trim(),
-      };
-      await api(`/api/packs/${encodeURIComponent(state.packId)}/brain`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(brainData),
+      const res = await api("/api/autostart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: $("auto-enabled").checked,
+          preset_id: $("auto-presetId").value,
+          minimized: $("auto-minimized").checked,
+        }),
       });
-      state.pack = await api(`/api/packs/${encodeURIComponent(state.packId)}/memory`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(memData),
-      });
-      flash("brainStatus", "두뇌 및 기억 저장 완료! (기존 대화 기록·사용량 보존됨)");
+      flash("autostartStatus", res.message || "자동 실행 설정을 저장했습니다.", 7000);
+      await loadAutostart();
     } catch (e) {
-      flash("brainStatus", `저장 실패: ${e.message}`);
+      flash("autostartStatus", `자동 실행 저장 실패: ${e.message}`, 7000);
     }
   };
-
   $("recheckEnvBtn").onclick = loadEnvCheck;
   $("viewLogsBtn").onclick = async () => {
     const box = $("recentLogBox");
-    if (box.style.display === "block") {
-      box.style.display = "none";
-      return;
-    }
+    if (box.style.display === "block") { box.style.display = "none"; return; }
     try {
       const res = await api("/api/logs/recent?lines=60");
       box.textContent = res.log_file
@@ -820,7 +1387,6 @@ function bindEvents() {
       flash("setupStatus", `로그 조회 실패: ${e.message}`);
     }
   };
-
   $("saveUpdaterBtn").onclick = async () => {
     try {
       const saved = await api("/api/app-config", {
@@ -843,7 +1409,6 @@ function bindEvents() {
   };
   $("checkUpdateBtn").onclick = () => checkForUpdates({ silent: false });
   $("applyUpdateBtn").onclick = () => applyPendingUpdate({ skipConfirm: false });
-
   $("createPackBtn").onclick = async () => {
     const id = $("newPackId").value.trim();
     const name = $("newPackName").value.trim();
@@ -871,19 +1436,46 @@ async function init() {
     }
     state.packId = params.get("pack") || health.default_pack || "aki";
     state.textOnly = params.get("text") === "1" || health.text_only;
-    state.renderer = new window.AvatarRenderer($("avatarCanvas"));
+    state.isStudioPopup = params.get("view") === "studio";
+
+    if ($("avatarCanvas")) state.runRenderer = new window.AvatarRenderer($("avatarCanvas"));
+    if ($("studioAvatarCanvas")) state.studioRenderer = new window.AvatarRenderer($("studioAvatarCanvas"));
+    if ($("studioEditorCanvas") && window.StudioCanvasEditor) {
+      state.canvasEditor = new window.StudioCanvasEditor({
+        displayCanvas: $("studioEditorCanvas"),
+        getPackId: () => state.packId,
+        api,
+        escapeHtml,
+        onSaved: () => loadStudioChecklist().catch(() => {}),
+        onStatus: (m) => flash("ed-status", m, 5000),
+      });
+    }
+
     bindEvents();
     initMic();
     connectWS();
     await loadAppConfig();
     await loadPacksList();
+    await loadPresets();
     await loadPack(state.packId);
+    await loadAutostart();
     await loadEnvCheck();
-    if (state.appConfig?.updater?.enabled) {
+
+    const initView = params.get("view") || (params.get("preset") || health.startup_preset ? "run" : "home");
+    if (initView === "studio") {
+      document.title = `생성 스튜디오 — AI 버튜버 제작 툴 v${health.version || "2.2.0"}`;
+      showView("studio");
+      showStudioTab(params.get("tab") || "appearance");
+    } else {
+      showView(initView);
+    }
+
+    if (state.appConfig?.updater?.enabled && !state.isStudioPopup) {
       checkForUpdates({ silent: true });
     }
   } catch (e) {
     flash("runtimeNotice", `초기화 오류: ${e.message}`, 0);
   }
 }
+
 init();

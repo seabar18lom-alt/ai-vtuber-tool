@@ -5,6 +5,8 @@
 !.env.example
 secrets.json
 config/app_config.json
+agent-presets/
+.rigging_work/
 .backup_prev/
 .update_staging/
 updater.bat

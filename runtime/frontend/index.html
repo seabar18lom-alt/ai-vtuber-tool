@@ -3,17 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI 버튜버 제작 툴 v2.1.0</title>
+  <title>AI 버튜버 제작 툴 v2.2.0</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
+    <div class="brand" id="brandHomeBtn" title="홈 런처로 이동">
       <span class="brand-dot"></span>
-      <span>AI 버튜버 제작 툴 <small id="appVersionBadge" style="color:#98a2b8;font-weight:500;">v2.1.0</small></span>
+      <span>AI 버튜버 제작 툴 <small id="appVersionBadge" style="color:#98a2b8;font-weight:500;">v2.2.0</small></span>
+    </div>
+    <div class="top-nav" id="mainTopNav">
+      <button class="nav-pill active" data-view="home">🏠 홈</button>
+      <button class="nav-pill" id="navStudioPopupBtn" data-view="studio">🎨 생성 공간</button>
+      <button class="nav-pill" data-view="run">▶️ 실행 공간</button>
+      <button class="nav-pill" data-view="settings">⚙️ 설정</button>
     </div>
     <div class="top-actions">
-      <select id="packSelect" style="width:auto;min-width:150px;"></select>
+      <select id="packSelect" style="width:auto;min-width:140px;"></select>
       <span id="wsBadge" class="badge">연결 중...</span>
       <button id="topCheckUpdateBtn" class="btn small">업데이트 확인</button>
       <button id="copyObsBtn" class="btn small primary">OBS 주소 복사</button>
@@ -27,41 +33,93 @@
   </div>
   <div id="partsWarningBanner" class="banner-warn"></div>
 
-  <nav class="tabs">
-    <button class="tab active" data-tab="runtime">1. 실행 & 테스트</button>
-    <button class="tab" data-tab="appearance">2. 외형 작업실</button>
-    <button class="tab" data-tab="voice">3. 목소리 작업실</button>
-    <button class="tab" data-tab="character">4. 성격 작업실</button>
-    <button class="tab" data-tab="brain">5. 두뇌 & 비용 보호</button>
-    <button class="tab" data-tab="setup">6. 환경 점검 & 업데이트</button>
-  </nav>
+  <!-- 1. 홈 런처 (생성 공간 / 실행 공간 분리) -->
+  <section id="view-home" class="view-shell active">
+    <div class="home-hero">
+      <h1>올인원 AI 버튜버 &amp; 에이전트 스튜디오</h1>
+      <p>캐릭터 외형·지능을 만드는 <strong>생성 공간</strong>과 저장한 에이전트를 즉시 실행하는 <strong>실행 공간</strong>이 분리되어 있습니다.</p>
+    </div>
 
-  <main class="workspace">
-    <aside class="stage-card">
-      <div class="stage-wrap">
-        <canvas id="avatarCanvas" width="540" height="720"></canvas>
-        <div id="subtitleBox" class="subtitle-box">아래에서 말을 걸어 보세요. (예: 안녕 아키)</div>
-      </div>
-      <div class="emotion-row" id="emotionRow">
-        <button class="chip active" data-emotion="neutral">기본</button>
-        <button class="chip" data-emotion="happy">기쁨</button>
-        <button class="chip" data-emotion="shy">부끄</button>
-        <button class="chip" data-emotion="surprised">놀람</button>
-        <button class="chip" data-emotion="sad">슬픔</button>
-        <button class="chip" data-emotion="angry">화남</button>
-        <button class="chip" data-emotion="singing">노래</button>
-      </div>
-      <div style="font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-        <span id="stagePackName">캐릭터: 아키</span>
-        <span id="lastEngineBadge">엔진: 대기 중</span>
-      </div>
-      <audio id="ttsAudio" style="display:none;"></audio>
-    </aside>
+    <div class="home-cards">
+      <button type="button" id="homeOpenStudioCard" class="launcher-card">
+        <span class="launcher-icon">🎨</span>
+        <span class="launcher-title">생성 공간 (별도 팝업 스튜디오)</span>
+        <span class="launcher-desc">외형 스튜디오(부드러운 보간 애니메이션 · 필수 레이어 체크 · 내장 드로잉/어니언 스킨 · Live2D 자동 리깅)와 지능 스튜디오(페르소나 · 장기 기억 · 지식 문서 · 두뇌 · 목소리 · 권한)를 새 창에서 작업합니다.</span>
+        <div class="launcher-tags">
+          <span class="badge ok">외형 스튜디오</span>
+          <span class="badge ok">지능 스튜디오</span>
+          <span class="badge">새 창 팝업</span>
+        </div>
+      </button>
 
-    <section class="panel-card">
-      <div class="tab-panel active" id="tab-runtime">
-        <h2>실행 & 테스트 (0단계 파트너 모드)</h2>
-        <p class="desc">말을 걸면 로컬 LLM(또는 오프라인)이 답하고, 실제 오디오 재생 시간에 맞춘 모음(아·이·우·에·오) 입 싱크가 동작합니다.</p>
+      <button type="button" id="homeOpenRunCard" class="launcher-card run-card">
+        <span class="launcher-icon">▶️</span>
+        <span class="launcher-title">실행 공간 (에이전트 프리셋 즉시 실행)</span>
+        <span class="launcher-desc">저장해 둔 에이전트 프리셋 카드를 눌러 <strong>모습 없음(헤드리스)</strong> 또는 <strong>버튜버 / OBS</strong> 모드로 원클릭 실행·대화·중지합니다.</span>
+        <div class="launcher-tags">
+          <span class="badge ok">모습 없음 · 헤드리스</span>
+          <span class="badge ok">버튜버 · OBS</span>
+          <span class="badge" id="homePresetCountBadge">프리셋 0개</span>
+        </div>
+      </button>
+    </div>
+
+    <div class="home-footer-bar">
+      <div style="font-size:13px;color:var(--muted);">
+        <strong style="color:var(--text);">⚙️ 설정 &amp; 자동 실행:</strong>
+        <span id="homeAutostartSummary">PC 시작 시 자동 실행 상태 확인 중...</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="homeOpenSettingsBtn" class="btn small">⚙️ 설정 · 자동 실행 · 업데이트</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. 실행 공간 (저장된 에이전트 프리셋 카드 + 헤드리스/버튜버 실행기) -->
+  <section id="view-run" class="view-shell">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+      <div>
+        <h2>▶️ 실행 공간 — 에이전트 프리셋</h2>
+        <p class="desc" style="margin-bottom:0;">저장된 프리셋을 선택해 <strong>모습 없음(헤드리스)</strong> 또는 <strong>버튜버(OBS)</strong> 모드로 즉시 실행합니다.</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="seedQuickPresetBtn" class="btn small">⚡ 아키 기본 프리셋 추가</button>
+        <button id="runOpenStudioBtn" class="btn small primary">🎨 생성 공간에서 새 프리셋 만들기</button>
+      </div>
+    </div>
+
+    <div id="presetCardsGrid" class="preset-grid"></div>
+    <div id="runSpaceNotice" class="status-line" style="margin-bottom:10px;"></div>
+
+    <div id="runWorkspace" class="workspace">
+      <aside class="stage-card" id="runStageCard">
+        <div class="stage-wrap" id="runStageWrap">
+          <canvas id="avatarCanvas" width="540" height="720"></canvas>
+          <div id="subtitleBox" class="subtitle-box">프리셋을 실행하거나 아래에서 바로 말을 걸어 보세요.</div>
+        </div>
+        <div class="emotion-row" id="emotionRow">
+          <button class="chip active" data-emotion="neutral">1 기본</button>
+          <button class="chip" data-emotion="happy">2 기쁨</button>
+          <button class="chip" data-emotion="shy">3 부끄</button>
+          <button class="chip" data-emotion="surprised">4 놀람</button>
+          <button class="chip" data-emotion="sad">5 슬픔</button>
+          <button class="chip" data-emotion="angry">6 화남</button>
+          <button class="chip" data-emotion="singing">노래</button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--muted);">
+          <span id="stagePackName">캐릭터: 아키</span>
+          <span id="lastEngineBadge">엔진: 대기 중</span>
+        </div>
+      </aside>
+
+      <section class="panel-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <div>
+            <h2 id="runPanelTitle" style="margin:0;">실시간 대화 &amp; 음성 실행기</h2>
+            <small id="runModeBadge" class="badge">기본 팩 모드</small>
+          </div>
+          <button id="stopActivePresetBtn" class="btn small danger" style="display:none;">⏹️ 실행 중지</button>
+        </div>
         <div id="chatLog" class="chat-log"></div>
         <div class="chat-input-row">
           <input id="chatInput" type="text" placeholder="안녕 아키! 오늘 목소리랑 입 모양 테스트해 보자" />
@@ -69,230 +127,437 @@
           <button id="sendBtn" class="btn primary">보내기</button>
         </div>
         <div id="runtimeNotice" class="status-line"></div>
+      </section>
+    </div>
+  </section>
+
+  <!-- 3. 생성 공간 (별도 팝업 창 `?view=studio` 또는 브라우저 팝업 차단 시 인앱 폴백) -->
+  <section id="view-studio" class="view-shell">
+    <nav class="tabs" id="studioTabs">
+      <button class="tab active" data-studio-tab="appearance">🎨 외형 스튜디오</button>
+      <button class="tab" data-studio-tab="intelligence">🧠 지능 스튜디오</button>
+    </nav>
+
+    <!-- 3-A. 외형 스튜디오 -->
+    <div class="tab-panel active" id="studioTab-appearance">
+      <div class="workspace">
+        <aside class="stage-card">
+          <div class="stage-wrap" id="studioStageWrap">
+            <canvas id="studioAvatarCanvas" width="540" height="720"></canvas>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <select id="studioBgMode" style="flex:1;">
+              <option value="dark">배경: 기본 다크</option>
+              <option value="chroma_green">배경: 크로마키 초록 (#00FF00)</option>
+              <option value="chroma_blue">배경: 크로마키 파랑 (#0047FF)</option>
+              <option value="transparent">배경: 투명 (OBS 오버레이)</option>
+            </select>
+            <button id="studioCopyObsBtn" class="btn small primary">OBS 복사</button>
+          </div>
+          <div class="emotion-row" id="studioEmotionRow">
+            <button class="chip active" data-emotion="neutral">1 기본</button>
+            <button class="chip" data-emotion="happy">2 기쁨</button>
+            <button class="chip" data-emotion="shy">3 부끄</button>
+            <button class="chip" data-emotion="surprised">4 놀람</button>
+            <button class="chip" data-emotion="sad">5 슬픔</button>
+            <button class="chip" data-emotion="angry">6 화남</button>
+          </div>
+          <div style="font-size:11.5px;color:var(--muted);">단축키 <strong>1~6</strong>으로 표정 전환(크로스페이드+스쿼시) 테스트 가능</div>
+          <div class="rig-card" style="margin-top:4px;padding:10px;">
+            <div style="font-size:12px;font-weight:600;margin-bottom:6px;">실시간 테스트 슬라이더 (중간 프레임 보간)</div>
+            <div class="field"><label>눈 열림 <span id="val-testEye">자동</span></label><input id="test-eyeOpen" type="range" min="-0.05" max="1" step="0.05" value="-0.05" /></div>
+            <div class="field"><label>입 열림 <span id="val-testMouth">자동</span></label><input id="test-mouthOpen" type="range" min="-0.05" max="1" step="0.05" value="-0.05" /></div>
+            <div class="field"><label>고개 테스트 <span id="val-testHead">0</span>°</label><input id="test-headTilt" type="range" min="-20" max="20" step="1" value="0" /></div>
+            <button id="resetTestOverridesBtn" class="btn small" type="button">자동 애니메이션으로 복귀</button>
+          </div>
+        </aside>
+
+        <section class="panel-card">
+          <h2>🎨 외형 스튜디오 (보간 애니메이션 · PSD 준비 · 내장 드로잉 · Live2D 리깅)</h2>
+          <div id="partsStatusBox" class="info-box">파츠 상태 확인 중...</div>
+          <div id="pipelineStatusBox" class="info-box">파이프라인 상태 확인 중...</div>
+
+          <div class="grid-3">
+            <div class="field"><label>눈 크기 <span id="val-eyeSize">1.0</span></label><input id="rig-eyeSize" type="range" min="0.7" max="1.35" step="0.05" /></div>
+            <div class="field"><label>입 크기 <span id="val-mouthSize">1.0</span></label><input id="rig-mouthSize" type="range" min="0.7" max="1.4" step="0.05" /></div>
+            <div class="field"><label>고개 기울기 <span id="val-headTilt">0</span>°</label><input id="rig-headTilt" type="range" min="-12" max="12" step="1" /></div>
+            <div class="field"><label>호흡 강도 <span id="val-breathAmount">1.0</span></label><input id="rig-breathAmount" type="range" min="0" max="2" step="0.1" /></div>
+            <div class="field"><label>머리카락 흔들림 <span id="val-hairSway">1.0</span></label><input id="rig-hairSway" type="range" min="0" max="2" step="0.1" /></div>
+            <div class="field"><label>깜빡임 주기(초) <span id="val-blinkRate">3.8</span></label><input id="rig-blinkRate" type="range" min="1.5" max="8" step="0.1" /></div>
+          </div>
+          <button id="saveAppearanceBtn" class="btn primary">외형 설정 저장 &amp; OBS 반영</button>
+          <div id="appearanceStatus" class="status-line"></div>
+
+          <!-- PSD 준비 & 필수 레이어 11종 체크리스트 -->
+          <div class="rig-card">
+            <h3 style="margin-top:0;">1) 필수 레이어 체크리스트 (11종) &amp; PSD 준비 내보내기</h3>
+            <div id="checklistSummary" style="font-size:12.5px;color:var(--muted);margin-bottom:6px;">체크리스트 점검 중...</div>
+            <div id="studioChecklistBox" class="checklist-grid"></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
+              <input id="autoSegmentSource" type="text" style="flex:1;min-width:200px;" placeholder="외부 AI 자동 분할 원본 이미지(.png/.jpg/.psd) 경로" />
+              <button id="autoSegmentBtn" class="btn small" type="button">외부 AI 자동 분할 실행</button>
+              <button id="exportRigPackBtn" class="btn small primary" type="button">📦 rig_manifest.json 표준 묶음 내보내기</button>
+            </div>
+            <div id="studioPrepStatus" class="status-line"></div>
+          </div>
+
+          <!-- 내장 HTML5 Canvas 수동 드로잉 · 레이어 · 어니언 스킨 에디터 -->
+          <div class="rig-card">
+            <h3 style="margin-top:0;">2) 내장 수동 드로잉 · 레이어 · 어니언 스킨 에디터</h3>
+            <div class="editor-toolbar">
+              <button class="btn small primary ed-tool-btn" data-tool="brush" type="button">🖌 브러시</button>
+              <button class="btn small ed-tool-btn" data-tool="eraser" type="button">🧽 지우개</button>
+              <button class="btn small ed-tool-btn" data-tool="eyedropper" type="button">💧 스포이트</button>
+              <button class="btn small ed-tool-btn" data-tool="pan" type="button">✋ 이동</button>
+              <input id="ed-color" type="color" value="#6366f1" style="width:36px;height:28px;padding:0;border:none;background:none;" title="브러시 색상" />
+              <label style="font-size:11.5px;color:var(--muted);">굵기 <input id="ed-size" type="range" min="1" max="60" value="10" style="width:72px;" /></label>
+              <label style="font-size:11.5px;color:var(--muted);">투명도 <input id="ed-opacity" type="range" min="0.1" max="1" step="0.05" value="1" style="width:64px;" /></label>
+              <button id="ed-undoBtn" class="btn small" type="button">↩ Undo</button>
+              <button id="ed-redoBtn" class="btn small" type="button">↪ Redo</button>
+              <button id="ed-zoomInBtn" class="btn small" type="button">🔍+</button>
+              <button id="ed-zoomOutBtn" class="btn small" type="button">🔍-</button>
+              <button id="ed-zoomResetBtn" class="btn small" type="button">100%</button>
+            </div>
+
+            <div class="editor-toolbar">
+              <label style="font-size:12px;color:var(--muted);">중간 프레임 슬롯:</label>
+              <select id="ed-frameSlot" style="width:auto;min-width:160px;">
+                <option value="base">base (기본)</option>
+                <option value="eye_open">eye_open (눈 뜸)</option>
+                <option value="eye_half">eye_half (눈 반감)</option>
+                <option value="eye_closed">eye_closed (눈 감음)</option>
+                <option value="mouth_closed">mouth_closed (입 닫힘)</option>
+                <option value="mouth_half">mouth_half (입 반열림)</option>
+                <option value="mouth_open">mouth_open (입 열림)</option>
+                <option value="mouth_a">mouth_a (모음 아)</option>
+                <option value="mouth_i">mouth_i (모음 이)</option>
+                <option value="mouth_u">mouth_u (모음 우)</option>
+                <option value="mouth_e">mouth_e (모음 에)</option>
+                <option value="mouth_o">mouth_o (모음 오)</option>
+              </select>
+              <label style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;">
+                <input id="ed-onionSkin" type="checkbox" checked style="width:auto;" /> 어니언 스킨 (이전 프레임 겹쳐 보기)
+              </label>
+              <button id="ed-saveFrameBtn" class="btn small primary" type="button">💾 현재 프레임 PNG 저장</button>
+              <button id="ed-saveLayersBtn" class="btn small" type="button">레이어 목록 저장</button>
+            </div>
+
+            <div class="editor-shell">
+              <div class="editor-canvas-wrap">
+                <canvas id="studioEditorCanvas" width="540" height="720"></canvas>
+              </div>
+              <div class="editor-sidebar">
+                <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                  <button id="ed-addLayerBtn" class="btn small primary" type="button">+ 추가</button>
+                  <button id="ed-dupLayerBtn" class="btn small" type="button">복제</button>
+                  <button id="ed-delLayerBtn" class="btn small danger" type="button">삭제</button>
+                  <button id="ed-upLayerBtn" class="btn small" type="button">▲</button>
+                  <button id="ed-downLayerBtn" class="btn small" type="button">▼</button>
+                </div>
+                <div id="ed-layerList"></div>
+              </div>
+            </div>
+            <div id="ed-status" class="status-line"></div>
+          </div>
+
+          <!-- Live2D (.moc3) 외부 CLI 자동 리깅 파이프라인 (v2.1.0 유지) -->
+          <div class="rig-card" id="live2dRigCard">
+            <h3 style="margin-top:0;">3) Live2D (.moc3) 자동 리깅 파이프라인 (외부 CLI 브리지)</h3>
+            <p class="desc">이미지(.png/.jpg)·2D 파츠 폴더·PSD를 외부 CLI(<code>psd2live</code> / <code>live2d-from-image</code>)로 변환하고 <code>.moc3</code>·<code>model3.json</code>·텍스처를 검증한 뒤 <code>appearance/live2d/</code>에 원자 배포합니다. 기존 <code>appearance/parts/</code>는 절대 삭제하지 않습니다.</p>
+
+            <div id="rigToolBadges" class="tool-badges">
+              <span class="badge">외부 도구 점검 중...</span>
+            </div>
+
+            <details class="rig-config-details" id="rigConfigDetails">
+              <summary>외부 도구 경로 및 타임아웃 설정</summary>
+              <div class="grid-2" style="margin-top:10px;">
+                <div class="field">
+                  <label>psd2live 실행 경로 / 명령 (<code>psd2live_cmd</code>)</label>
+                  <input id="rig-psd2liveCmd" type="text" placeholder="예: C:\tools\psd2live\psd2live.exe 또는 psd2live" />
+                </div>
+                <div class="field">
+                  <label>live2d-from-image 폴더 경로 (<code>live2d_from_image_dir</code>)</label>
+                  <input id="rig-l2iDir" type="text" placeholder="예: C:\tools\live2d-from-image" />
+                </div>
+                <div class="field">
+                  <label>작업 출력 폴더 (선택 · 비우면 임시 스테이징)</label>
+                  <input id="rig-outputDir" type="text" placeholder="비워 두면 .rigging_work 임시 폴더 사용" />
+                </div>
+                <div class="field">
+                  <label>실행 제한 시간 (초, 10~7200)</label>
+                  <input id="rig-timeoutSec" type="number" min="10" max="7200" value="600" />
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button id="savePipelineConfigBtn" class="btn small primary">도구 설정 저장</button>
+                <button id="refreshPipelineBtn" class="btn small">도구 상태 다시 점검</button>
+                <span id="pipelineConfigStatus" class="status-line" style="margin-top:0;"></span>
+              </div>
+            </details>
+
+            <div class="grid-2">
+              <div class="field">
+                <label>원본 종류</label>
+                <select id="rig-sourceKind">
+                  <option value="psd">PSD 파일 (.psd)</option>
+                  <option value="parts_dir">2D 파츠 폴더 (appearance/parts 등)</option>
+                  <option value="image">단일 일러스트 이미지 (.png / .jpg)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>리깅 변환 모드</label>
+                <select id="rig-mode">
+                  <option value="psd2live">psd2live (PSD / 파츠 폴더 → .moc3)</option>
+                  <option value="live2d-from-image + psd2live">live2d-from-image + psd2live (이미지 → PSD → .moc3)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>원본 파일 또는 폴더 경로</label>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <input id="rig-sourcePath" type="text" style="flex:1;min-width:220px;" placeholder="예: C:\art\character.psd 또는 character-pack/aki/appearance/parts" />
+                <button id="fillPackPartsPathBtn" class="btn small" type="button">현재 팩 파츠 폴더 채우기</button>
+              </div>
+            </div>
+
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button id="startRigBtn" class="btn primary" type="button">리깅 시작</button>
+              <button id="cancelRigBtn" class="btn danger" type="button" disabled>취소</button>
+              <span id="rigJobMeta" style="font-size:12px;color:var(--muted);"></span>
+            </div>
+
+            <div class="stage-pills" id="rigStageBar">
+              <span class="stage-pill" data-stage="validating">1. 입력/도구 검증</span>
+              <span class="stage-pill" data-stage="running">2. 외부 CLI 실행</span>
+              <span class="stage-pill" data-stage="verifying">3. 결과물 검증</span>
+              <span class="stage-pill" data-stage="deploying">4. 원자 배포</span>
+              <span class="stage-pill" data-stage="done">5. 완료</span>
+            </div>
+
+            <div id="rigAlertBox" class="rig-alert"></div>
+            <pre id="rigLogBox" class="rig-log-box">아직 실행된 리깅 작업이 없습니다.</pre>
+          </div>
+        </section>
       </div>
+    </div>
 
-      <div class="tab-panel" id="tab-appearance">
-        <h2>외형 작업실 (파츠 연결 & 간편 리깅)</h2>
-        <div id="partsStatusBox" class="info-box">파츠 상태 확인 중...</div>
-        <div id="pipelineStatusBox" class="info-box" style="margin-top:8px;">파이프라인 상태 확인 중...</div>
-        <div class="grid-2">
-          <div class="field"><label>눈 크기 <span id="val-eyeSize">1.0</span></label><input id="rig-eyeSize" type="range" min="0.7" max="1.35" step="0.05" /></div>
-          <div class="field"><label>입 크기 <span id="val-mouthSize">1.0</span></label><input id="rig-mouthSize" type="range" min="0.7" max="1.4" step="0.05" /></div>
-          <div class="field"><label>고개 기울기 <span id="val-headTilt">0</span>°</label><input id="rig-headTilt" type="range" min="-12" max="12" step="1" /></div>
-          <div class="field"><label>호흡 강도 <span id="val-breathAmount">1.0</span></label><input id="rig-breathAmount" type="range" min="0" max="2" step="0.1" /></div>
-          <div class="field"><label>머리카락 흔들림 <span id="val-hairSway">1.0</span></label><input id="rig-hairSway" type="range" min="0" max="2" step="0.1" /></div>
-          <div class="field"><label>깜빡임 주기(초) <span id="val-blinkRate">3.8</span></label><input id="rig-blinkRate" type="range" min="1.5" max="8" step="0.1" /></div>
+    <!-- 3-B. 지능 스튜디오 -->
+    <div class="tab-panel" id="studioTab-intelligence">
+      <div class="panel-card" style="margin-top:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <div>
+            <h2>🧠 지능 스튜디오 — 에이전트 프리셋 제작 &amp; 두뇌·기억·목소리·권한</h2>
+            <p class="desc" style="margin-bottom:0;">외형 팩을 비워 두면 <strong>모습 없음(헤드리스)</strong> 에이전트로 저장됩니다. 원시 API 키는 저장 차단되며 환경 변수명만 사용합니다.</p>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <select id="intel-presetSelect" style="width:auto;min-width:170px;"></select>
+            <button id="intel-newPresetBtn" class="btn small" type="button">+ 새 프리셋</button>
+            <button id="intel-deletePresetBtn" class="btn small danger" type="button">프리셋 삭제</button>
+          </div>
         </div>
-        <button id="saveAppearanceBtn" class="btn primary">외형 설정 저장 & OBS 반영</button>
-        <div id="appearanceStatus" class="status-line"></div>
 
-        <div class="rig-card" id="live2dRigCard">
-          <h3 style="margin-top:0;">Live2D (.moc3) 자동 리깅 파이프라인 (외부 CLI 브리지)</h3>
-          <p class="desc">이미지(.png/.jpg)·2D 파츠 폴더·PSD를 외부 CLI(<code>psd2live</code> / <code>live2d-from-image</code>)로 변환하고 <code>.moc3</code>·<code>model3.json</code>·텍스처를 검증한 뒤 <code>appearance/live2d/</code>에 원자 배포합니다. 기존 <code>appearance/parts/</code>는 절대 삭제하지 않습니다.</p>
-
-          <div id="rigToolBadges" class="tool-badges">
-            <span class="badge">외부 도구 점검 중...</span>
-          </div>
-
-          <details class="rig-config-details" id="rigConfigDetails">
-            <summary>외부 도구 경로 및 타임아웃 설정</summary>
-            <div class="grid-2" style="margin-top:10px;">
-              <div class="field">
-                <label>psd2live 실행 경로 / 명령 (<code>psd2live_cmd</code>)</label>
-                <input id="rig-psd2liveCmd" type="text" placeholder="예: C:\tools\psd2live\psd2live.exe 또는 psd2live" />
-              </div>
-              <div class="field">
-                <label>live2d-from-image 폴더 경로 (<code>live2d_from_image_dir</code>)</label>
-                <input id="rig-l2iDir" type="text" placeholder="예: C:\tools\live2d-from-image" />
-              </div>
-              <div class="field">
-                <label>작업 출력 폴더 (선택 · 비우면 임시 스테이징)</label>
-                <input id="rig-outputDir" type="text" placeholder="비워 두면 .rigging_work 임시 폴더 사용" />
-              </div>
-              <div class="field">
-                <label>실행 제한 시간 (초, 10~7200)</label>
-                <input id="rig-timeoutSec" type="number" min="10" max="7200" value="600" />
-              </div>
-            </div>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-              <button id="savePipelineConfigBtn" class="btn small primary">도구 설정 저장</button>
-              <button id="refreshPipelineBtn" class="btn small">도구 상태 다시 점검</button>
-              <span id="pipelineConfigStatus" class="status-line" style="margin-top:0;"></span>
-            </div>
-          </details>
-
-          <div class="grid-2">
-            <div class="field">
-              <label>원본 종류</label>
-              <select id="rig-sourceKind">
-                <option value="psd">PSD 파일 (.psd)</option>
-                <option value="parts_dir">2D 파츠 폴더 (appearance/parts 등)</option>
-                <option value="image">단일 일러스트 이미지 (.png / .jpg)</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>리깅 변환 모드</label>
-              <select id="rig-mode">
-                <option value="psd2live">psd2live (PSD / 파츠 폴더 → .moc3)</option>
-                <option value="live2d-from-image + psd2live">live2d-from-image + psd2live (이미지 → PSD → .moc3)</option>
-              </select>
-            </div>
-          </div>
-
+        <div class="grid-3">
+          <div class="field"><label>프리셋 ID (영문·숫자·_-)</label><input id="intel-presetId" type="text" placeholder="예: aki-assistant" /></div>
+          <div class="field"><label>프리셋 이름</label><input id="intel-presetName" type="text" placeholder="예: 아키 방송 파트너" /></div>
           <div class="field">
-            <label>원본 파일 또는 폴더 경로</label>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <input id="rig-sourcePath" type="text" style="flex:1;min-width:220px;" placeholder="예: C:\art\character.psd 또는 character-pack/aki/appearance/parts" />
-              <button id="fillPackPartsPathBtn" class="btn small" type="button">현재 팩 파츠 폴더 채우기</button>
-            </div>
+            <label>기본 실행 모드</label>
+            <select id="intel-presetMode">
+              <option value="vtuber">버튜버 · OBS (vtuber)</option>
+              <option value="headless">모습 없음 · 헤드리스 (headless)</option>
+            </select>
           </div>
-
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-            <button id="startRigBtn" class="btn primary" type="button">리깅 시작</button>
-            <button id="cancelRigBtn" class="btn danger" type="button" disabled>취소</button>
-            <span id="rigJobMeta" style="font-size:12px;color:var(--muted);"></span>
-          </div>
-
-          <div class="stage-pills" id="rigStageBar">
-            <span class="stage-pill" data-stage="validating">1. 입력/도구 검증</span>
-            <span class="stage-pill" data-stage="running">2. 외부 CLI 실행</span>
-            <span class="stage-pill" data-stage="verifying">3. 결과물 검증</span>
-            <span class="stage-pill" data-stage="deploying">4. 원자 배포</span>
-            <span class="stage-pill" data-stage="done">5. 완료</span>
-          </div>
-
-          <div id="rigAlertBox" class="rig-alert"></div>
-          <pre id="rigLogBox" class="rig-log-box">아직 실행된 리깅 작업이 없습니다.</pre>
-        </div>
-      </div>
-
-      <div class="tab-panel" id="tab-voice">
-        <h2>목소리 작업실</h2>
-        <p class="desc">기본은 무료 Edge-TTS 7.4.2(한국어 신경망 음성)이며 실패 시 브라우저 한국어 음성으로 자동 폴백합니다.</p>
-        <div class="field">
-          <label>TTS 엔진</label>
-          <select id="voice-provider">
-            <option value="edge_tts">Edge-TTS (무료 한국어 신경망 음성 권장)</option>
-            <option value="browser">브라우저 기본 한국어 음성 (완전 오프라인)</option>
-            <option value="melotts">로컬 MeloTTS 서버 (CPU 실시간)</option>
-            <option value="gptsovits">로컬 GPT-SoVITS 서버 (목소리 복제)</option>
-            <option value="silent">무음 (입 싱크만 테스트)</option>
-          </select>
         </div>
         <div class="grid-2">
-          <div class="field"><label>음성 모델명</label><input id="voice-model" type="text" placeholder="ko-KR-SunHiNeural" /></div>
-          <div class="field"><label>말하기 속도 <span id="val-voiceRate">1.05</span></label><input id="voice-rate" type="range" min="0.7" max="1.5" step="0.05" /></div>
+          <div class="field">
+            <label>연결할 외형 팩 (비워 두면 헤드리스 전용)</label>
+            <select id="intel-appearancePack"></select>
+          </div>
+          <div class="field"><label>프리셋 한 줄 설명</label><input id="intel-presetDesc" type="text" placeholder="예: 로컬 Ollama + Edge-TTS 실시간 방송 버튜버" /></div>
         </div>
-        <div class="field"><label>로컬 TTS 주소 (MeloTTS / GPT-SoVITS)</label><input id="voice-endpoint" type="text" /></div>
-        <div class="field"><label>테스트 문장</label><input id="voiceTestText" type="text" value="안녕하세요! 아키예요. 아 이 우 에 오 입 모양이 잘 맞나요?" /></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button id="saveVoiceBtn" class="btn primary">목소리 저장</button>
-          <button id="testVoiceBtn" class="btn accent2">목소리 + 모음 입 싱크 테스트</button>
-        </div>
-        <div id="voiceStatus" class="status-line"></div>
-      </div>
 
-      <div class="tab-panel" id="tab-character">
-        <h2>성격 작업실</h2>
+        <h3>1) 페르소나 &amp; 말투 규칙</h3>
         <div class="grid-2">
           <div class="field"><label>표시 이름</label><input id="char-name" type="text" /></div>
           <div class="field"><label>말투 규칙</label><input id="char-style" type="text" /></div>
         </div>
         <div class="field"><label>성격 프롬프트</label><textarea id="char-prompt"></textarea></div>
-        <div class="field"><label>방송 안전 규칙</label><textarea id="char-safety" style="min-height:56px;"></textarea></div>
-        <div class="field"><label>금지 단어 (쉼표 구분, 비워 두면 비활성)</label><input id="char-forbidden" type="text" placeholder="차단할 단어가 있으면 쉼표로 입력" /></div>
-        <button id="saveCharacterBtn" class="btn primary">성격 저장</button>
-        <div id="characterStatus" class="status-line"></div>
-      </div>
-
-      <div class="tab-panel" id="tab-brain">
-        <h2>두뇌 설정 (로컬 무료 기본 + API 선택형)</h2>
-        <p class="desc">로컬 Ollama를 쓰려면 ollama.com 설치 후 <code>ollama pull qwen2.5:7b</code>를 한 번 실행하세요. API 키는 응답에서 자동 마스킹됩니다.</p>
-        <div class="field">
-          <label>두뇌 방식</label>
-          <select id="brain-provider">
-            <option value="ollama">로컬 기본 (Ollama 무료 · 미연결 시 오프라인 폴백)</option>
-            <option value="hybrid">하이브리드 (평소 로컬 + 긴/어려운 질문만 API)</option>
-            <option value="api">API 전용 (상한 도달 시 로컬 자동 전환)</option>
-            <option value="offline">오프라인 테스트 전용</option>
-          </select>
-        </div>
         <div class="grid-2">
-          <div class="field"><label>Ollama 주소</label><input id="brain-ollamaUrl" type="text" /></div>
-          <div class="field"><label>로컬 모델명</label><input id="brain-model" type="text" /></div>
+          <div class="field"><label>안전 규칙</label><textarea id="char-safety" style="min-height:56px;"></textarea></div>
+          <div class="field"><label>금지 단어 (쉼표 구분)</label><input id="char-forbidden" type="text" placeholder="차단할 단어가 있으면 쉼표로 입력" /></div>
         </div>
-        <button id="checkOllamaBtn" class="btn small">Ollama 연결 확인</button>
-        <span id="ollamaStatus" style="font-size:12.5px;margin-left:8px;color:var(--muted);"></span>
 
-        <h3>선택형 API & 비용 상한</h3>
-        <div class="grid-2">
-          <div class="field"><label>API Base URL (OpenAI 호환)</label><input id="brain-apiBaseUrl" type="text" /></div>
-          <div class="field"><label>API 모델명</label><input id="brain-apiModel" type="text" /></div>
-          <div class="field"><label>API 키 (선택 · 비워두면 로컬 전용)</label><input id="brain-apiKey" type="password" /></div>
-          <div class="field"><label>하루 호출 상한 (회)</label><input id="brain-callLimit" type="number" min="1" max="1000" /></div>
-          <div class="field"><label>하루 비용 상한 (USD)</label><input id="brain-costLimit" type="number" step="0.05" min="0.05" /></div>
-          <div class="field"><label>최소 호출 간격 (초)</label><input id="brain-minInterval" type="number" step="0.5" min="0" /></div>
+        <h3>2) 장기 기억 &amp; 참고 지식 문서 (.txt / .md)</h3>
+        <div class="field"><label>장기 기억 요약</label><textarea id="memory-summary" style="min-height:56px;"></textarea></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <button id="intel-clearMemoryBtn" class="btn small danger" type="button">대화 기록 초기화</button>
+          <button id="intel-exportMemoryBtn" class="btn small" type="button">장기 기억 JSON 내보내기</button>
         </div>
-        <div id="usageInfo" class="info-box">오늘 API 사용량: 0회 / $0.00</div>
-        <div class="field"><label>로컬 기억 요약 (저장해도 기존 대화 기록은 보존됩니다)</label><textarea id="memory-summary" style="min-height:56px;"></textarea></div>
-        <button id="saveBrainBtn" class="btn primary">두뇌 & 기억 저장</button>
-        <div id="brainStatus" class="status-line"></div>
-      </div>
-
-      <div class="tab-panel" id="tab-setup">
-        <h2>환경 점검 & 자동 업데이트 & 팩 관리</h2>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-          <button id="recheckEnvBtn" class="btn small primary">환경 다시 점검</button>
-          <button id="viewLogsBtn" class="btn small">최근 실행 로그 보기</button>
-        </div>
-        <div id="envCheckBox" class="info-box">환경 점검 불러오는 중...</div>
-        <pre id="recentLogBox" class="info-box" style="display:none;max-height:180px;overflow:auto;font-size:11.5px;white-space:pre-wrap;margin-top:8px;"></pre>
-
-        <h3>자동 업데이트 설정 (SHA-256 검증 필수)</h3>
-        <div class="field">
-          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
-            <input id="upd-enabled" type="checkbox" style="width:auto;" />
-            시작 시 자동 업데이트 확인 (enabled)
-          </label>
-        </div>
-        <div class="field">
-          <label>업데이트 URL (manifest_url)</label>
-          <input id="upd-manifestUrl" type="text" placeholder="https://api.github.com/repos/seabar18lom-alt/ai-vtuber-tool/releases/latest" />
-        </div>
-        <div class="grid-2">
-          <div class="field">
-            <label>토큰 환경 변수명 (Private 저장소용 · 값은 환경변수로만 설정)</label>
-            <input id="upd-tokenEnv" type="text" placeholder="VTUBER_GITHUB_TOKEN" />
+        <div class="rig-card" style="margin-top:0;">
+          <div class="grid-2">
+            <div class="field"><label>지식 문서 제목 (.md / .txt)</label><input id="intel-docTitle" type="text" placeholder="예: 방송_공지.md" /></div>
+            <div class="field"><label>문서 본문 (시스템 프롬프트 참고)</label><input id="intel-docContent" type="text" placeholder="핵심 설정이나 규칙 요약" /></div>
           </div>
-          <div class="field" style="display:flex;align-items:flex-end;">
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
-              <input id="upd-autoApply" type="checkbox" style="width:auto;" />
-              새 버전 발견 시 묻지 않고 자동 적용 (auto_apply)
+          <button id="intel-addDocBtn" class="btn small" type="button">+ 참고 지식 문서 추가</button>
+          <div id="intel-docsList" style="margin-top:8px;"></div>
+        </div>
+
+        <h3>3) 두뇌 라우터 (로컬 Ollama / 외부 API 하이브리드 / 오프라인)</h3>
+        <div class="grid-3">
+          <div class="field">
+            <label>두뇌 방식</label>
+            <select id="brain-provider">
+              <option value="ollama">로컬 기본 (Ollama 무료 · 미연결 시 오프라인)</option>
+              <option value="hybrid">하이브리드 (평소 로컬 + 복잡한 질문 API)</option>
+              <option value="api">API 전용 (상한 도달 시 로컬 전환)</option>
+              <option value="offline">오프라인 테스트 전용</option>
+            </select>
+          </div>
+          <div class="field"><label>Ollama 주소</label><input id="brain-ollamaUrl" type="text" value="http://127.0.0.1:11434" /></div>
+          <div class="field"><label>로컬 모델명</label><input id="brain-model" type="text" value="qwen2.5:7b" /></div>
+          <div class="field"><label>API Base URL</label><input id="brain-apiBaseUrl" type="text" value="https://generativelanguage.googleapis.com/v1beta/openai" /></div>
+          <div class="field"><label>API 모델명</label><input id="brain-apiModel" type="text" value="gemini-2.0-flash" /></div>
+          <div class="field"><label>API 키 환경 변수명 (원시 키 저장 금지)</label><input id="brain-apiKeyEnv" type="text" value="VTUBER_API_KEY" /></div>
+          <div class="field"><label>하루 호출 상한 (회)</label><input id="brain-callLimit" type="number" min="1" max="1000" value="50" /></div>
+          <div class="field"><label>하루 비용 상한 (USD)</label><input id="brain-costLimit" type="number" step="0.05" min="0.05" value="0.5" /></div>
+          <div class="field"><label>최소 호출 간격 (초)</label><input id="brain-minInterval" type="number" step="0.5" min="0" value="2" /></div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+          <button id="checkOllamaBtn" class="btn small" type="button">Ollama 연결 확인</button>
+          <span id="ollamaStatus" style="font-size:12.5px;color:var(--muted);"></span>
+        </div>
+
+        <h3>4) 목소리 엔진 (Edge-TTS / 로컬 GPT-SoVITS / 브라우저 폴백)</h3>
+        <div class="grid-3">
+          <div class="field">
+            <label>TTS 엔진</label>
+            <select id="voice-provider">
+              <option value="edge_tts">Edge-TTS (무료 한국어 신경망)</option>
+              <option value="browser">브라우저 기본 한국어 음성 (오프라인)</option>
+              <option value="melotts">로컬 MeloTTS 서버</option>
+              <option value="gptsovits">로컬 GPT-SoVITS 서버</option>
+              <option value="silent">무음 (채팅 전용)</option>
+            </select>
+          </div>
+          <div class="field"><label>음성 모델명</label><input id="voice-model" type="text" value="ko-KR-SunHiNeural" /></div>
+          <div class="field"><label>말하기 속도 <span id="val-voiceRate">1.05</span></label><input id="voice-rate" type="range" min="0.7" max="1.5" step="0.05" value="1.05" /></div>
+        </div>
+        <div class="grid-2">
+          <div class="field"><label>로컬 TTS 주소</label><input id="voice-endpoint" type="text" value="http://127.0.0.1:9880" /></div>
+          <div class="field"><label>음성 테스트 문장</label><input id="voiceTestText" type="text" value="안녕하세요! 아키예요. 목소리와 입 모양이 자연스럽게 맞나요?" /></div>
+        </div>
+        <button id="testVoiceBtn" class="btn small accent2" type="button">🔊 목소리 테스트</button>
+        <div id="voiceStatus" class="status-line"></div>
+
+        <h3>5) 도구 권한 화이트리스트 (기본 안전 제한 · 원시 셸 영구 금지)</h3>
+        <div class="perm-grid">
+          <label class="perm-item"><input id="perm-memoryRead" type="checkbox" checked /> 장기 기억 읽기</label>
+          <label class="perm-item"><input id="perm-memoryWrite" type="checkbox" checked /> 장기 기억 기록</label>
+          <label class="perm-item"><input id="perm-knowledgeRead" type="checkbox" checked /> 참고 지식 문서 읽기</label>
+          <label class="perm-item"><input id="perm-ttsSpeak" type="checkbox" checked /> 음성(TTS) 출력</label>
+          <label class="perm-item"><input id="perm-obsControl" type="checkbox" /> OBS 장면/표정 연동</label>
+          <label class="perm-item"><input id="perm-webFetch" type="checkbox" /> 제한된 웹 조회</label>
+          <label class="perm-item"><input id="perm-fileRead" type="checkbox" /> 작업 폴더 읽기</label>
+          <label class="perm-item" style="opacity:0.6;"><input type="checkbox" disabled /> 원시 셸 실행 (보안상 영구 금지)</label>
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+          <button id="savePresetBtn" class="btn primary" type="button">💾 에이전트 프리셋 저장</button>
+          <button id="savePackFromIntelBtn" class="btn" type="button">현재 캐릭터 팩에도 동기화</button>
+        </div>
+        <div id="intelStatus" class="status-line"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. 설정 (PC 시작 시 자동 실행 · 환경 점검 · 자동 업데이트 · 팩 관리) -->
+  <section id="view-settings" class="view-shell">
+    <div class="panel-card">
+      <h2>⚙️ 설정 — PC 시작 시 자동 실행 · 환경 점검 · 자동 업데이트</h2>
+
+      <div class="rig-card" style="margin-top:8px;">
+        <h3 style="margin-top:0;">PC 시작 시 선택한 에이전트 자동 실행 (비관리자 사용자 영역)</h3>
+        <p class="desc">Windows <code>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</code>에 안전하게 등록합니다. 관리자 권한이 필요하지 않습니다.</p>
+        <div class="grid-3">
+          <div class="field" style="justify-content:center;">
+            <label style="justify-content:flex-start;cursor:pointer;">
+              <input id="auto-enabled" type="checkbox" style="width:auto;" />
+              PC 시작 시 자동 실행 켜기
+            </label>
+          </div>
+          <div class="field">
+            <label>자동 실행할 에이전트 프리셋</label>
+            <select id="auto-presetId"><option value="">(선택 안 함 — 홈 런처만 시작)</option></select>
+          </div>
+          <div class="field" style="justify-content:center;">
+            <label style="justify-content:flex-start;cursor:pointer;">
+              <input id="auto-minimized" type="checkbox" style="width:auto;" />
+              트레이 / 최소화 상태로 조용히 시작 (<code>--minimized</code>)
             </label>
           </div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button id="saveUpdaterBtn" class="btn primary">업데이트 설정 저장</button>
-          <button id="checkUpdateBtn" class="btn">업데이트 확인</button>
-          <button id="applyUpdateBtn" class="btn accent2" style="display:none;">지금 업데이트 적용</button>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button id="saveAutostartBtn" class="btn primary" type="button">자동 실행 설정 저장</button>
+          <span id="autostartBadge" class="badge">확인 중...</span>
         </div>
-        <div id="updaterStatus" class="status-line"></div>
-
-        <h3>새 캐릭터 팩 만들기</h3>
-        <div class="grid-2">
-          <div class="field"><label>새 팩 ID (영문 소문자·숫자)</label><input id="newPackId" type="text" placeholder="예: haru" /></div>
-          <div class="field"><label>캐릭터 이름</label><input id="newPackName" type="text" placeholder="예: 하루" /></div>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button id="createPackBtn" class="btn primary">새 캐릭터 팩 생성</button>
-          <button id="exportPackBtn" class="btn">현재 팩 ZIP 내보내기</button>
-        </div>
-        <div id="setupStatus" class="status-line"></div>
+        <div id="autostartStatus" class="status-line"></div>
       </div>
-    </section>
-  </main>
 
+      <h3>환경 점검 &amp; 실행 로그</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <button id="recheckEnvBtn" class="btn small primary">환경 다시 점검</button>
+        <button id="viewLogsBtn" class="btn small">최근 실행 로그 보기</button>
+      </div>
+      <div id="envCheckBox" class="info-box">환경 점검 불러오는 중...</div>
+      <pre id="recentLogBox" class="info-box" style="display:none;max-height:180px;overflow:auto;font-size:11.5px;white-space:pre-wrap;margin-top:8px;"></pre>
+
+      <h3>자동 업데이트 설정 (SHA-256 검증 필수)</h3>
+      <div class="field">
+        <label style="justify-content:flex-start;cursor:pointer;">
+          <input id="upd-enabled" type="checkbox" style="width:auto;" />
+          시작 시 자동 업데이트 확인 (enabled)
+        </label>
+      </div>
+      <div class="field">
+        <label>업데이트 URL (manifest_url)</label>
+        <input id="upd-manifestUrl" type="text" placeholder="https://api.github.com/repos/seabar18lom-alt/ai-vtuber-tool/releases/latest" />
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label>토큰 환경 변수명 (Private 저장소용 · 값은 환경변수로만 설정)</label>
+          <input id="upd-tokenEnv" type="text" placeholder="VTUBER_GITHUB_TOKEN" />
+        </div>
+        <div class="field" style="display:flex;align-items:flex-end;">
+          <label style="justify-content:flex-start;cursor:pointer;">
+            <input id="upd-autoApply" type="checkbox" style="width:auto;" />
+            새 버전 발견 시 묻지 않고 자동 적용 (auto_apply)
+          </label>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="saveUpdaterBtn" class="btn primary">업데이트 설정 저장</button>
+        <button id="checkUpdateBtn" class="btn">업데이트 확인</button>
+        <button id="applyUpdateBtn" class="btn accent2" style="display:none;">지금 업데이트 적용</button>
+      </div>
+      <div id="updaterStatus" class="status-line"></div>
+
+      <h3>새 캐릭터 팩 만들기</h3>
+      <div class="grid-2">
+        <div class="field"><label>새 팩 ID (영문 소문자·숫자)</label><input id="newPackId" type="text" placeholder="예: haru" /></div>
+        <div class="field"><label>캐릭터 이름</label><input id="newPackName" type="text" placeholder="예: 하루" /></div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button id="createPackBtn" class="btn primary">새 캐릭터 팩 생성</button>
+        <button id="exportPackBtn" class="btn">현재 팩 ZIP 내보내기</button>
+      </div>
+      <div id="setupStatus" class="status-line"></div>
+    </div>
+  </section>
+
+  <audio id="ttsAudio" style="display:none;"></audio>
   <script src="/static/avatar.js"></script>
+  <script src="/static/studio_editor.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

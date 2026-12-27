@@ -6,6 +6,8 @@
   "live2d_from_image_dir": "",
   "live2d_from_image_cmd": "",
   "live2d_from_image_args_template": [],
+  "segmenter_cmd": "",
+  "segmenter_args_template": [],
   "output_dir": "",
   "timeout_sec": 600,
   "repos": {

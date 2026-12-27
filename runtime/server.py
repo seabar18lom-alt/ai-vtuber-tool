@@ -1,4 +1,4 @@
-"""AI 버튜버 제작 툴 v2.1.0 — 런타임 서버 + 앱 설정 + 자동 업데이트 + 파이프라인 리깅 실행기/환경 진단 API."""
+"""AI 버튜버 제작 툴 v2.2.0 — 올인원 홈 런처 · 외형/지능 스튜디오 · 프리셋 실행기 · 자동 실행 API."""
 from __future__ import annotations
 
 import json
@@ -27,8 +27,30 @@ from pipeline.live2d_bridge import (
     start_rigging_job,
     validate_pack_id,
 )
+from pipeline.psd_prep import (
+    decode_png_base64,
+    export_rig_pack,
+    get_layer_checklist,
+    load_studio_layers,
+    run_external_auto_segment,
+    save_studio_frame,
+    save_studio_layers,
+)
+from runtime.autostart import configure_autostart, get_autostart_status
 from runtime.brain_router import check_ollama, generate_reply
 from runtime.lipsync import text_to_visemes
+from runtime.presets import (
+    create_preset,
+    delete_preset,
+    get_active_preset,
+    get_preset,
+    list_presets,
+    preset_to_runtime_pack,
+    start_preset,
+    stop_preset,
+    update_preset,
+    validate_preset_id,
+)
 from runtime.pack_loader import (
     PACKS_DIR,
     create_pack,
@@ -180,6 +202,47 @@ class RigStartRequest(BaseModel):
     options: Optional[Dict[str, Any]] = None
 
 
+class StudioLayersSaveRequest(BaseModel):
+    pack_id: str = "aki"
+    layers: List[Dict[str, Any]]
+    canvas: Optional[Dict[str, int]] = None
+
+
+class StudioFrameSaveRequest(BaseModel):
+    pack_id: str = "aki"
+    layer_id: str
+    frame_slot: str = "base"
+    png_base64: str
+    layer_name: str = ""
+    part_tag: str = ""
+
+
+class StudioExportRigPackRequest(BaseModel):
+    pack_id: str = "aki"
+    allow_incomplete: bool = True
+
+
+class StudioAutoSegmentRequest(BaseModel):
+    pack_id: str = "aki"
+    source_path: str
+    options: Optional[Dict[str, Any]] = None
+
+
+class PresetStartRequest(BaseModel):
+    mode: Optional[str] = None
+
+
+class PresetChatRequest(BaseModel):
+    text: str
+    no_api: bool = False
+
+
+class AutostartConfigRequest(BaseModel):
+    enabled: bool = False
+    preset_id: str = ""
+    minimized: bool = False
+
+
 @app.get("/")
 async def index():
     return FileResponse(str(FRONTEND_DIR / "index.html"))
@@ -204,8 +267,11 @@ async def serve_pack_asset(pack_id: str, asset_path: str):
     if rel.suffix.lower() not in ALLOWED_ASSET_EXTS:
         raise HTTPException(status_code=403, detail="허용되지 않은 파일 형식입니다.")
 
-    base_dir = (PACKS_DIR / pid / "appearance").resolve()
-    target = (PACKS_DIR / pid / rel).resolve()
+    packs_root = resolve_app_dir() / "character-pack"
+    if not (packs_root / pid).exists():
+        packs_root = PACKS_DIR
+    base_dir = (packs_root / pid / "appearance").resolve()
+    target = (packs_root / pid / rel).resolve()
     if base_dir not in target.parents or not target.is_file():
         raise HTTPException(status_code=404, detail="파츠 파일을 찾을 수 없습니다.")
     return FileResponse(str(target))
@@ -215,6 +281,7 @@ async def serve_pack_asset(pack_id: str, asset_path: str):
 async def api_health():
     cfg = load_app_config()
     upd = cfg.get("updater") or {}
+    active = get_active_preset()
     return {
         "status": "ok",
         "version": APP_VERSION,
@@ -225,6 +292,9 @@ async def api_health():
         "log_file": os.environ.get("VTUBER_LOG_FILE", str(SERVER_LOG_FILE)),
         "updater_enabled": bool(upd.get("enabled", True)),
         "updater_auto_apply": bool(upd.get("auto_apply", False)),
+        "startup_preset": os.environ.get("VTUBER_STARTUP_PRESET", ""),
+        "minimized": os.environ.get("VTUBER_START_MINIMIZED") == "1",
+        "active_preset_id": active.get("preset_id", "") if active else "",
     }
 
 
@@ -345,6 +415,295 @@ async def api_pipeline_rig_latest(pack: Optional[str] = None):
         raise HTTPException(status_code=400, detail=str(exc))
     job = get_latest_rigging_job(pid)
     return {"ok": True, "job": job}
+
+
+# --- v2.2.0 외형 스튜디오 (수동 드로잉 레이어/프레임 · 체크리스트 · PSD 준비 · rig_manifest 내보내기) ---
+
+
+@app.get("/api/studio/layers")
+async def api_studio_get_layers(pack: str = "aki"):
+    try:
+        return await run_in_threadpool(load_studio_layers, pack, resolve_app_dir())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.put("/api/studio/layers")
+async def api_studio_put_layers(req: StudioLayersSaveRequest):
+    try:
+        return await run_in_threadpool(
+            save_studio_layers,
+            req.pack_id,
+            req.layers,
+            canvas_size=req.canvas,
+            base_dir=resolve_app_dir(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/studio/frame/save")
+async def api_studio_save_frame(req: StudioFrameSaveRequest):
+    try:
+        png_bytes = decode_png_base64(req.png_base64)
+        res = await run_in_threadpool(
+            save_studio_frame,
+            req.pack_id,
+            req.layer_id,
+            req.frame_slot,
+            png_bytes,
+            layer_name=req.layer_name,
+            part_tag=req.part_tag,
+            base_dir=resolve_app_dir(),
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/studio/checklist")
+async def api_studio_checklist(pack: str = "aki"):
+    try:
+        return await run_in_threadpool(get_layer_checklist, pack, resolve_app_dir())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/studio/export-rig-pack")
+async def api_studio_export_rig_pack(req: StudioExportRigPackRequest):
+    try:
+        return await run_in_threadpool(
+            export_rig_pack,
+            req.pack_id,
+            allow_incomplete=req.allow_incomplete,
+            base_dir=resolve_app_dir(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/studio/auto-segment")
+async def api_studio_auto_segment(req: StudioAutoSegmentRequest):
+    try:
+        return await run_in_threadpool(
+            run_external_auto_segment,
+            req.pack_id,
+            req.source_path,
+            options=req.options,
+            base_dir=resolve_app_dir(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+# --- v2.2.0 지능 스튜디오 & 에이전트 프리셋 CRUD + 헤드리스/버튜버 실행기 ---
+
+
+@app.get("/api/presets")
+async def api_list_presets():
+    items = await run_in_threadpool(list_presets, resolve_app_dir())
+    return {"presets": items, "active": get_active_preset()}
+
+
+@app.post("/api/presets")
+async def api_create_preset(payload: Dict[str, Any]):
+    try:
+        created = await run_in_threadpool(create_preset, payload, resolve_app_dir())
+        return {"ok": True, "preset": created}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/presets/active")
+async def api_get_active_preset():
+    return {"ok": True, "active": get_active_preset()}
+
+
+@app.get("/api/presets/{preset_id}")
+async def api_get_preset(preset_id: str):
+    try:
+        preset = await run_in_threadpool(get_preset, preset_id, resolve_app_dir())
+        return {"ok": True, "preset": preset}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.put("/api/presets/{preset_id}")
+async def api_update_preset(preset_id: str, payload: Dict[str, Any]):
+    try:
+        updated = await run_in_threadpool(update_preset, preset_id, payload, resolve_app_dir())
+        return {"ok": True, "preset": updated}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.delete("/api/presets/{preset_id}")
+async def api_delete_preset(preset_id: str):
+    try:
+        return await run_in_threadpool(delete_preset, preset_id, resolve_app_dir())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/presets/{preset_id}/start")
+async def api_start_preset(preset_id: str, req: PresetStartRequest | None = None):
+    try:
+        mode = req.mode if req else None
+        active = await run_in_threadpool(start_preset, preset_id, mode=mode, base_dir=resolve_app_dir())
+        logger.info("에이전트 프리셋 시작 preset=%s mode=%s", active["preset_id"], active["mode"])
+        return {"ok": True, "active": active}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/presets/{preset_id}/stop")
+async def api_stop_preset(preset_id: str):
+    try:
+        pid = validate_preset_id(preset_id)
+        return stop_preset(pid)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/presets/{preset_id}/memory/export")
+async def api_export_preset_memory(preset_id: str):
+    try:
+        preset = await run_in_threadpool(get_preset, preset_id, resolve_app_dir())
+        body = json.dumps(
+            {"preset_id": preset["id"], "name": preset["name"], "memory": preset.get("memory", {})},
+            ensure_ascii=False,
+            indent=2,
+        ).encode("utf-8")
+        return Response(
+            content=body,
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{preset["id"]}-memory.json"'},
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/presets/{preset_id}/chat")
+async def api_preset_chat(preset_id: str, req: PresetChatRequest):
+    app_dir = resolve_app_dir()
+    try:
+        preset = await run_in_threadpool(get_preset, preset_id, app_dir)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+    active = get_active_preset()
+    eff_mode = (
+        active.get("mode")
+        if (active and active.get("preset_id") == preset["id"])
+        else preset.get("mode", "headless")
+    )
+    render_avatar = eff_mode == "vtuber" and bool(preset.get("appearance_pack_id"))
+
+    runtime_pack = preset_to_runtime_pack(preset)
+    result = await generate_reply(req.text, runtime_pack, force_no_api=req.no_api)
+
+    # 프리셋 장기 기억 & 일일 사용량 반영
+    brain_prof = dict(preset.get("brain_profile") or {})
+    brain_prof["daily_usage"] = result["daily_usage"]
+    mem = dict(preset.get("memory") or {"summary": "", "user_notes": [], "history": []})
+    hist = list(mem.get("history") or [])
+    hist.append({"role": "user", "content": req.text})
+    hist.append({"role": "assistant", "content": result["reply"], "emotion": result["emotion"]})
+    mem["history"] = hist[-40:]
+    await run_in_threadpool(
+        update_preset,
+        preset["id"],
+        {"brain_profile": brain_prof, "memory": mem},
+        app_dir,
+    )
+
+    voice_cfg = preset.get("voice_profile") or {}
+    tools_wl = preset.get("tools_whitelist") or {}
+    if tools_wl.get("tts_speak", True):
+        tts_res = await synthesize_speech(result["reply"], voice_cfg)
+    else:
+        tts_res = {"provider": "silent", "audio_url": None, "fallback_browser": False, "note": "음성 출력 권한 비활성"}
+
+    visemes = (
+        text_to_visemes(result["reply"], speech_rate=float(voice_cfg.get("rate", 1.05)))
+        if render_avatar
+        else []
+    )
+    payload = {
+        "type": "speak",
+        "preset_id": preset["id"],
+        "pack_id": preset.get("appearance_pack_id", "") if render_avatar else "",
+        "mode": eff_mode,
+        "render_avatar": render_avatar,
+        "text": result["reply"],
+        "reply": result["reply"],
+        "emotion": result["emotion"],
+        "visemes": visemes,
+        "engine": result["engine"],
+        "filtered": result["filtered"],
+        "notice": " / ".join(x for x in [result["notice"], tts_res["note"]] if x),
+        "daily_usage": result["daily_usage"],
+        "latency_ms": result["latency_ms"],
+        "audio_url": tts_res["audio_url"],
+        "fallback_browser_tts": tts_res["fallback_browser"],
+        "tts_provider": tts_res["provider"],
+    }
+    if render_avatar:
+        await ws_manager.broadcast(payload)
+    return payload
+
+
+# --- v2.2.0 Windows PC 시작 시 자동 실행 (비관리자 HKCU Run) ---
+
+
+@app.get("/api/autostart")
+async def api_get_autostart():
+    return await run_in_threadpool(get_autostart_status, resolve_app_dir())
+
+
+@app.post("/api/autostart")
+async def api_set_autostart(req: AutostartConfigRequest):
+    try:
+        res = await run_in_threadpool(
+            configure_autostart,
+            req.enabled,
+            req.preset_id,
+            req.minimized,
+            base_dir=resolve_app_dir(),
+        )
+        logger.info("자동 실행 설정 갱신 enabled=%s preset=%s minimized=%s", req.enabled, req.preset_id, req.minimized)
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.exception("자동 실행 설정 저장 실패")
+        raise HTTPException(status_code=500, detail=f"자동 실행 설정 실패: {exc}")
 
 
 @app.get("/api/logs/recent")

@@ -299,6 +299,8 @@ def _default_pipeline_config() -> Dict[str, Any]:
         "live2d_from_image_dir": "",
         "live2d_from_image_cmd": "",
         "live2d_from_image_args_template": [],
+        "segmenter_cmd": "",
+        "segmenter_args_template": [],
         "output_dir": "",
         "timeout_sec": DEFAULT_TIMEOUT_SEC,
         "repos": {
@@ -335,6 +337,8 @@ def load_pipeline_config(base_dir: Path | None = None) -> Dict[str, Any]:
             "live2d_from_image_dir",
             "live2d_from_image_cmd",
             "live2d_from_image_args_template",
+            "segmenter_cmd",
+            "segmenter_args_template",
             "output_dir",
             "timeout_sec",
         ):
@@ -371,6 +375,12 @@ def validate_pipeline_config_updates(
             _split_command_tokens(raw_cmd, "live2d_from_image_cmd")
         sanitized["live2d_from_image_cmd"] = raw_cmd
 
+    if "segmenter_cmd" in updates and updates["segmenter_cmd"] is not None:
+        raw_cmd = str(updates["segmenter_cmd"]).strip()
+        if raw_cmd:
+            _split_command_tokens(raw_cmd, "segmenter_cmd")
+        sanitized["segmenter_cmd"] = raw_cmd
+
     for dir_key in ("live2d_from_image_dir", "output_dir"):
         if dir_key in updates and updates[dir_key] is not None:
             raw_dir = str(updates[dir_key]).strip()
@@ -389,6 +399,11 @@ def validate_pipeline_config_updates(
     if "live2d_from_image_args_template" in updates and updates["live2d_from_image_args_template"] is not None:
         sanitized["live2d_from_image_args_template"] = _normalize_args_template(
             updates["live2d_from_image_args_template"], "live2d_from_image_args_template"
+        )
+
+    if "segmenter_args_template" in updates and updates["segmenter_args_template"] is not None:
+        sanitized["segmenter_args_template"] = _normalize_args_template(
+            updates["segmenter_args_template"], "segmenter_args_template"
         )
 
     if "timeout_sec" in updates and updates["timeout_sec"] is not None:
