@@ -21,7 +21,17 @@ if str(ROOT) not in sys.path:
 from shared import preset_store  # noqa: E402
 
 
+def _force_utf8_stdio() -> None:
+    """Windows 콘솔(cp1252 등)에서도 한글 프리셋 이름·호출어 출력이 UnicodeEncodeError로 죽지 않게 한다."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main() -> int:
+    _force_utf8_stdio()
     ap = argparse.ArgumentParser()
     ap.add_argument("--pack", default="aki")
     ap.add_argument("--out", default="seed_presets")
