@@ -1,4 +1,4 @@
-"""공용 프리셋 저장소 계약 v1 (v3.0.2 — Studio 쓰기 / Runtime 읽기 전용).
+"""공용 프리셋 저장소 계약 v1 (v3.0.3 — Studio 쓰기 / Runtime 읽기 전용).
 
 한눈에 보는 계약:
 - 기본 폴더: `%LOCALAPPDATA%\\AI-VTuber-Tool\\Presets\\` (환경변수 `AI_VTUBER_PRESETS_DIR` 우선,
@@ -552,6 +552,62 @@ def copy_missing_appearance_files(
     return stats
 
 
+def ensure_aki_layout(preset_dir: Path | str, *, seed_dir: Path | str | None = None) -> bool:
+    """v3.0.3 — aki 프리셋 rigging.json 에 시드의 `layout`(원본 캔버스 좌표 레이어)이 없으면 병합한다.
+
+    - 기존 사용자 설정(eyeSize·기존 매핑·임의 키)은 보존하고, `layout`·`layout_version` 만 보충한다.
+    - 구 기본값 `hair_top: common-hair/01_04.png`(아호게 포함) 는 새 파일이 대상 프리셋에 실제로 있을 때만
+      시드의 아호게 제거 파일(`common-hair/01_04_noahoge.png`)로 바꾼다.
+    - 시드 없음·rigging.json 없음·쓰기 실패 시 예외 없이 False.
+    """
+    try:
+        if seed_dir is None:
+            seed_dir = resolve_seed_pack_dir(DEFAULT_PRESET_ID)
+        if seed_dir is None:
+            return False
+        seed_rig_path = Path(seed_dir) / "appearance" / "rigging.json"
+        tgt_rig_path = Path(preset_dir) / "appearance" / "rigging.json"
+        if not tgt_rig_path.is_file():
+            return False
+        seed_rig = _read_json(seed_rig_path)
+        if not isinstance(seed_rig, dict) or not isinstance(seed_rig.get("layout"), dict):
+            return False
+        seed_lay = seed_rig["layout"]
+        if not isinstance(seed_lay.get("layers"), list) or not seed_lay["layers"]:
+            return False
+        cur = _read_json(tgt_rig_path)
+        if not isinstance(cur, dict):
+            return False
+        changed = False
+        cur_layout = cur.get("layout")
+        if not (isinstance(cur_layout, dict) and isinstance(cur_layout.get("layers"), list) and cur_layout["layers"]):
+            cur["layout"] = seed_lay
+            cur["layout_version"] = seed_rig.get("layout_version", 1)
+            changed = True
+        old_default = "common-hair/01_04.png"
+        seed_map = seed_rig.get("cut_parts_mapping") if isinstance(seed_rig.get("cut_parts_mapping"), dict) else {}
+        new_top = seed_map.get("hair_top")
+        mapping = cur.get("cut_parts_mapping") if isinstance(cur.get("cut_parts_mapping"), dict) else {}
+        if new_top and mapping.get("hair_top") == old_default:
+            exists = False
+            for cand in (
+                tgt_rig_path.parent / "parts" / str(new_top),
+                tgt_rig_path.parent / "parts" / "aki-live2d-parts-cut-common" / str(new_top),
+            ):
+                if cand.is_file():
+                    exists = True
+                    break
+            if exists:
+                mapping["hair_top"] = new_top
+                cur["cut_parts_mapping"] = mapping
+                changed = True
+        if changed:
+            _write_json_atomic(tgt_rig_path, cur)
+        return changed
+    except Exception:
+        return False
+
+
 def repair_preset_folder(preset_id: str, presets_dir: Path | str | None = None, *, allow_write: bool = True) -> Dict[str, Any]:
     """v3.0.2 — 구버전 프리셋의 빠진 참조 파일과 aki appearance 자산을 자동 복구한다.
 
@@ -652,6 +708,7 @@ def repair_preset_folder(preset_id: str, presets_dir: Path | str | None = None, 
 
     # 2.5) v3.0.2: 기본 프리셋 aki 의 appearance 자산(파츠 PNG·rigging.json·appearance.json·README) 중
     #   대상 프리셋에 없는 파일만 시드에서 보충한다(사용자 파츠·설정은 덮지 않음, 멱등).
+    layout_upgraded = False
     if pid == DEFAULT_PRESET_ID and allow_write:
         try:
             seed_dir = resolve_seed_pack_dir(pid)
@@ -661,6 +718,10 @@ def repair_preset_folder(preset_id: str, presets_dir: Path | str | None = None, 
                     res["repaired"].append(f"appearance:{app_stats['pngs']}")
                 if app_stats.get("meta"):
                     res["repaired"].append(f"appearance-meta:{app_stats['meta']}")
+                # v3.0.3: 옛 rigging.json 에 layout(원본 좌표 레이어)이 없으면 시드 layout 병합(사용자 설정 보존)
+                if ensure_aki_layout(pdir, seed_dir=seed_dir):
+                    layout_upgraded = True
+                    res["repaired"].append("appearance-layout")
         except Exception:
             pass  # 시드 없음·쓰기 불가 시 조용히 건너뛰고 프리셋은 정상 열림
 
@@ -676,7 +737,7 @@ def repair_preset_folder(preset_id: str, presets_dir: Path | str | None = None, 
         changed_sig = json.dumps(manifest, ensure_ascii=False, sort_keys=True) != original_sig
     except Exception:
         changed_sig = False
-    if changed_sig or created_files:
+    if changed_sig or created_files or layout_upgraded:
         res["changed"] = True
         if allow_write:
             try:
@@ -1153,7 +1214,7 @@ def build_preset_from_pack(
     description: str = "",
     wake_phrases: Optional[List[str]] = None,
     tags: Optional[List[str]] = None,
-    created_by: str = "AI-Character-Studio 3.0.2",
+    created_by: str = "AI-Character-Studio 3.0.3",
 ) -> Dict[str, Any]:
     """character-pack 레이아웃 폴더(또는 이미 완성된 프리셋 폴더)를 프리셋 계약 폴더로 변환해 out_dir 에 쓴다."""
     pid = validate_preset_id(preset_id)

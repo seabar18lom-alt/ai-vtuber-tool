@@ -45,8 +45,529 @@
     "hair_side_L": "common-hair/01_01.png",
     "hair_front": "common-hair/01_02.png",
     "hair_side_R": "common-hair/01_03.png",
-    "hair_top": "common-hair/01_04.png",
+    "hair_top": "common-hair/01_04_noahoge.png",
     "hair_back": "common-hair/01_05.png",
     "hair_ornament": "common-hair/01_06.png"
-  }
+  },
+  "layout": {
+    "version": 1,
+    "coordinate_space": "canvas",
+    "canvas": {
+      "w": 1024,
+      "h": 1024
+    },
+    "fit": {
+      "scale": 1.66,
+      "offset_x": 0.0,
+      "offset_y": -70.0
+    },
+    "pivot": {
+      "x": 512.0,
+      "y": 640.0
+    },
+    "layers": [
+      {
+        "id": "hair_back",
+        "file": "common-hair/01_05.png",
+        "rect": {
+          "x": 277.9,
+          "y": 118.0,
+          "w": 467.12,
+          "h": 443.29
+        },
+        "z": 10,
+        "visible": true,
+        "group": "hair",
+        "opacity": 1.0,
+        "sway": 0.5,
+        "name": "뒷머리(보브)"
+      },
+      {
+        "id": "head_base",
+        "file": "common-face-eyes/01_01.png",
+        "rect": {
+          "x": 245.6,
+          "y": 164.1,
+          "w": 529.55,
+          "h": 562.48
+        },
+        "z": 20,
+        "visible": true,
+        "group": "body",
+        "opacity": 1.0,
+        "name": "베이스 두상(얼굴·목·한복)"
+      },
+      {
+        "id": "blush",
+        "file": "common-mouth-expr/02_04.png",
+        "rect": {
+          "x": 422.9,
+          "y": 396.02,
+          "w": 184.2,
+          "h": 42.16
+        },
+        "z": 30,
+        "visible": true,
+        "group": "blush",
+        "opacity": 0.2,
+        "name": "볼터치"
+      },
+      {
+        "id": "blush_shy",
+        "file": "common-mouth-expr/02_05.png",
+        "rect": {
+          "x": 410.45,
+          "y": 392.48,
+          "w": 209.1,
+          "h": 53.26
+        },
+        "z": 31,
+        "visible": true,
+        "group": "blush",
+        "opacity": 0.9,
+        "name": "수줍은 홍조"
+      },
+      {
+        "id": "eyes_open",
+        "file": "common-face-eyes/02_01.png",
+        "rect": {
+          "x": 404.16,
+          "y": 349.23,
+          "w": 215.13,
+          "h": 56.91
+        },
+        "z": 42,
+        "visible": true,
+        "group": "eyes",
+        "opacity": 1.0,
+        "name": "눈:open"
+      },
+      {
+        "id": "eyes_half",
+        "file": "common-face-eyes/02_03.png",
+        "rect": {
+          "x": 402.81,
+          "y": 356.91,
+          "w": 217.63,
+          "h": 40.29
+        },
+        "z": 42,
+        "visible": true,
+        "group": "eyes",
+        "opacity": 1.0,
+        "name": "눈:half"
+      },
+      {
+        "id": "eyes_closed",
+        "file": "common-face-eyes/02_04.png",
+        "rect": {
+          "x": 403.87,
+          "y": 363.4,
+          "w": 215.42,
+          "h": 27.66
+        },
+        "z": 42,
+        "visible": true,
+        "group": "eyes",
+        "opacity": 1.0,
+        "name": "눈:closed"
+      },
+      {
+        "id": "eyes_wide",
+        "file": "common-face-eyes/02_05.png",
+        "rect": {
+          "x": 403.38,
+          "y": 348.77,
+          "w": 216.63,
+          "h": 63.14
+        },
+        "z": 42,
+        "visible": true,
+        "group": "eyes",
+        "opacity": 1.0,
+        "name": "눈:wide"
+      },
+      {
+        "id": "eyes_smile",
+        "file": "common-face-eyes/02_06.png",
+        "rect": {
+          "x": 404.82,
+          "y": 362.74,
+          "w": 213.8,
+          "h": 30.08
+        },
+        "z": 42,
+        "visible": true,
+        "group": "eyes",
+        "opacity": 1.0,
+        "name": "눈:smile"
+      },
+      {
+        "id": "iris",
+        "file": "common-face-eyes/02_02.png",
+        "rect": {
+          "x": 423.75,
+          "y": 350.69,
+          "w": 175.86,
+          "h": 51.65
+        },
+        "z": 44,
+        "visible": true,
+        "group": "iris",
+        "opacity": 1.0,
+        "name": "홍채"
+      },
+      {
+        "id": "brow_neutral",
+        "file": "common-face-eyes/02_07.png",
+        "rect": {
+          "x": 397.5,
+          "y": 299.15,
+          "w": 228.01,
+          "h": 38.31
+        },
+        "z": 50,
+        "visible": true,
+        "group": "brow",
+        "opacity": 1.0,
+        "name": "눈썹:neutral"
+      },
+      {
+        "id": "brow_angry",
+        "file": "common-face-eyes/02_08.png",
+        "rect": {
+          "x": 397.24,
+          "y": 289.83,
+          "w": 228.52,
+          "h": 55.71
+        },
+        "z": 50,
+        "visible": true,
+        "group": "brow",
+        "opacity": 1.0,
+        "name": "눈썹:angry"
+      },
+      {
+        "id": "brow_sad",
+        "file": "common-face-eyes/02_09.png",
+        "rect": {
+          "x": 396.32,
+          "y": 294.96,
+          "w": 229.71,
+          "h": 46.07
+        },
+        "z": 50,
+        "visible": true,
+        "group": "brow",
+        "opacity": 1.0,
+        "name": "눈썹:sad"
+      },
+      {
+        "id": "brow_calm",
+        "file": "common-face-eyes/02_10.png",
+        "rect": {
+          "x": 397.07,
+          "y": 296.46,
+          "w": 228.86,
+          "h": 42.43
+        },
+        "z": 50,
+        "visible": true,
+        "group": "brow",
+        "opacity": 1.0,
+        "name": "눈썹:calm"
+      },
+      {
+        "id": "nose",
+        "file": "common-face-eyes/01_02.png",
+        "rect": {
+          "x": 500.94,
+          "y": 404.76,
+          "w": 15.21,
+          "h": 24.48
+        },
+        "z": 55,
+        "visible": true,
+        "group": "face",
+        "opacity": 1.0,
+        "name": "코"
+      },
+      {
+        "id": "mouth_X",
+        "file": "common-mouth-expr/01_01.png",
+        "rect": {
+          "x": 483.78,
+          "y": 448.41,
+          "w": 54.43,
+          "h": 18.95
+        },
+        "z": 60,
+        "visible": true,
+        "group": "mouth",
+        "opacity": 1.0,
+        "name": "입:X"
+      },
+      {
+        "id": "mouth_A",
+        "file": "common-mouth-expr/01_02.png",
+        "rect": {
+          "x": 484.03,
+          "y": 448.25,
+          "w": 53.95,
+          "h": 44.55
+        },
+        "z": 60,
+        "visible": true,
+        "group": "mouth",
+        "opacity": 1.0,
+        "name": "입:A"
+      },
+      {
+        "id": "mouth_I",
+        "file": "common-mouth-expr/01_03.png",
+        "rect": {
+          "x": 477.71,
+          "y": 448.25,
+          "w": 66.74,
+          "h": 36.77
+        },
+        "z": 60,
+        "visible": true,
+        "group": "mouth",
+        "opacity": 1.0,
+        "name": "입:I"
+      },
+      {
+        "id": "mouth_U",
+        "file": "common-mouth-expr/01_04.png",
+        "rect": {
+          "x": 494.64,
+          "y": 448.25,
+          "w": 32.72,
+          "h": 33.53
+        },
+        "z": 60,
+        "visible": true,
+        "group": "mouth",
+        "opacity": 1.0,
+        "name": "입:U"
+      },
+      {
+        "id": "mouth_E",
+        "file": "common-mouth-expr/01_05.png",
+        "rect": {
+          "x": 478.76,
+          "y": 448.25,
+          "w": 64.48,
+          "h": 32.08
+        },
+        "z": 60,
+        "visible": true,
+        "group": "mouth",
+        "opacity": 1.0,
+        "name": "입:E"
+      },
+      {
+        "id": "mouth_O",
+        "file": "common-mouth-expr/01_06.png",
+        "rect": {
+          "x": 493.42,
+          "y": 448.25,
+          "w": 35.32,
+          "h": 48.76
+        },
+        "z": 60,
+        "visible": true,
+        "group": "mouth",
+        "opacity": 1.0,
+        "name": "입:O"
+      },
+      {
+        "id": "mouth_happy",
+        "file": "common-mouth-expr/01_07.png",
+        "rect": {
+          "x": 477.55,
+          "y": 448.25,
+          "w": 66.91,
+          "h": 44.06
+        },
+        "z": 60,
+        "visible": true,
+        "group": "mouth",
+        "opacity": 1.0,
+        "name": "입:happy"
+      },
+      {
+        "id": "mouth_surprised",
+        "file": "common-mouth-expr/01_08.png",
+        "rect": {
+          "x": 493.58,
+          "y": 448.25,
+          "w": 34.99,
+          "h": 39.2
+        },
+        "z": 60,
+        "visible": true,
+        "group": "mouth",
+        "opacity": 1.0,
+        "name": "입:surprised"
+      },
+      {
+        "id": "mouth_sad",
+        "file": "common-mouth-expr/01_09.png",
+        "rect": {
+          "x": 482.81,
+          "y": 448.25,
+          "w": 56.38,
+          "h": 23.65
+        },
+        "z": 60,
+        "visible": true,
+        "group": "mouth",
+        "opacity": 1.0,
+        "name": "입:sad"
+      },
+      {
+        "id": "mouth_angry",
+        "file": "common-mouth-expr/01_10.png",
+        "rect": {
+          "x": 478.36,
+          "y": 448.25,
+          "w": 65.29,
+          "h": 26.41
+        },
+        "z": 60,
+        "visible": true,
+        "group": "mouth",
+        "opacity": 1.0,
+        "name": "입:angry"
+      },
+      {
+        "id": "hair_side_L",
+        "file": "common-hair/01_01.png",
+        "rect": {
+          "x": 288.0,
+          "y": 136.0,
+          "w": 230.84,
+          "h": 437.1
+        },
+        "z": 70,
+        "visible": true,
+        "group": "hair",
+        "opacity": 1.0,
+        "sway": 0.3,
+        "name": "왼쪽 옆머리"
+      },
+      {
+        "id": "hair_side_R",
+        "file": "common-hair/01_03.png",
+        "rect": {
+          "x": 522.0,
+          "y": 136.0,
+          "w": 210.6,
+          "h": 440.2
+        },
+        "z": 71,
+        "visible": true,
+        "group": "hair",
+        "opacity": 1.0,
+        "sway": 0.3,
+        "name": "오른쪽 옆머리"
+      },
+      {
+        "id": "hair_front",
+        "file": "common-hair/01_02.png",
+        "rect": {
+          "x": 328.2,
+          "y": 141.6,
+          "w": 372.68,
+          "h": 264.55
+        },
+        "z": 80,
+        "visible": true,
+        "group": "hair",
+        "opacity": 1.0,
+        "sway": 0.15,
+        "name": "앞머리(가르마)"
+      },
+      {
+        "id": "hair_top",
+        "file": "common-hair/01_04_noahoge.png",
+        "rect": {
+          "x": 306.8,
+          "y": 44.7,
+          "w": 409.5,
+          "h": 338.94
+        },
+        "z": 90,
+        "visible": true,
+        "group": "hair",
+        "opacity": 1.0,
+        "sway": 0.1,
+        "name": "정수리(아호게 제거)"
+      },
+      {
+        "id": "hair_ornament",
+        "file": "common-hair/01_06.png",
+        "rect": {
+          "x": 645.0,
+          "y": 244.0,
+          "w": 89.95,
+          "h": 220.5
+        },
+        "z": 100,
+        "visible": true,
+        "group": "hair",
+        "opacity": 1.0,
+        "sway": 0.35,
+        "name": "머리장식"
+      },
+      {
+        "id": "sparkle",
+        "file": "common-mouth-expr/02_09.png",
+        "rect": {
+          "x": 660.9,
+          "y": 155.59,
+          "w": 108.2,
+          "h": 138.81
+        },
+        "z": 110,
+        "visible": true,
+        "group": "fx",
+        "opacity": 1.0,
+        "name": "반짝임"
+      },
+      {
+        "id": "tear",
+        "file": "common-mouth-expr/02_07.png",
+        "rect": {
+          "x": 581.64,
+          "y": 387.35,
+          "w": 56.72,
+          "h": 84.87
+        },
+        "z": 110,
+        "visible": true,
+        "group": "fx",
+        "opacity": 1.0,
+        "name": "눈물"
+      },
+      {
+        "id": "anger_mark",
+        "file": "common-mouth-expr/02_13.png",
+        "rect": {
+          "x": 652.15,
+          "y": 160.77,
+          "w": 105.69,
+          "h": 108.46
+        },
+        "z": 110,
+        "visible": true,
+        "group": "fx",
+        "opacity": 1.0,
+        "name": "화남 마크"
+      }
+    ]
+  },
+  "layout_version": 1
 }

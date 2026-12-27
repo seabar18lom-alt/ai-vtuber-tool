@@ -1,4 +1,4 @@
-﻿; AI-Agent-Runtime v3.0.2 — 초경량 단독 인스톨러 (실행기만 필요한 사람에게 주는 파일)
+﻿; AI-Agent-Runtime v3.0.3 — 초경량 단독 인스톨러 (실행기만 필요한 사람에게 주는 파일)
 ; - AI-Agent-Runtime.exe 하나만 설치: %LOCALAPPDATA%\Programs\AI-Agent-Runtime\
 ; - 제작툴(AI-Character-Studio)에서 저장한 프리셋 폴더를 읽기 전용으로 열어 카드로 실행한다.
 ; - 기본 프리셋 aki(실제 파츠 41장)를 Presets\aki 에 안전 시드(already exists → never overwrite).
@@ -6,7 +6,7 @@
 ; - 제거 시 Presets\ 와 Runtime\workers\ 기억은 보존한다.
 
 #ifndef AppVersion
-  #define AppVersion "3.0.2"
+  #define AppVersion "3.0.3"
 #endif
 
 #ifndef RuntimeStageDir

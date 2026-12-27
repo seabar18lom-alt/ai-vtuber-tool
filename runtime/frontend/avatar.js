@@ -1,4 +1,6 @@
-/* 공용 2D 파츠 렌더러 v2.2.0 — 부드러운 중간 프레임·보간 애니메이션 엔진 (easing 깜빡임, 모음 입 보간, 표정 크로스페이드/스쿼시, 크로마키/투명 배경) */
+/* 공용 2D 파츠 렌더러 v3.0.3 — layout(원본 캔버스 좌표 레이어) 데이터 주도 렌더링 + 부드러운 중간 프레임·보간 애니메이션 엔진
+   - rigging.layout 이 있으면 각 레이어를 layout.layers[i].rect {x,y,w,h} (원본 캔버스 좌표) 그대로 그린다.
+   - layout 이 없는 옛 팩(사용자 커스텀 팩 등)은 v2.2.0 하드코딩 좌표 폴백을 그대로 사용한다. */
 window.AvatarRenderer = class AvatarRenderer {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
@@ -98,7 +100,13 @@ window.AvatarRenderer = class AvatarRenderer {
   _preloadCutImages() {
     const files = this.partsStatus.files || {};
     const mapping = this.rigging.cut_parts_mapping || {};
-    Object.entries(mapping).forEach(([slot, rel]) => {
+    // v3.0.3: layout 레이어가 파일을 지정하면 그 파일을 우선(예: 아호게 제거된 hair_top 파일).
+    const sources = { ...mapping };
+    const lay = this.rigging.layout;
+    if (lay && Array.isArray(lay.layers)) {
+      lay.layers.forEach((l) => { if (l && l.id && l.file) sources[l.id] = l.file; });
+    }
+    Object.entries(sources).forEach(([slot, rel]) => {
       const url = files[rel];
       if (!url) return;
       if (!this.cutImages[slot] || !this.cutImages[slot].src.endsWith(url)) {
@@ -107,6 +115,99 @@ window.AvatarRenderer = class AvatarRenderer {
         this.cutImages[slot] = img;
       }
     });
+  }
+
+  /* v3.0.3: layout(원본 좌표 보존 레이어) 해석 — 캔버스 없이 순수 계산만 하는 정적 함수(테스트·교차검증용).
+     각 레이어: { id, file, rect:{x,y,w,h}(원본 캔버스 좌표), z, visible, group, opacity, sway }
+     group: body|hair|face|static(항상) / eyes|iris|brow|mouth|blush|fx(상태에 따라 한 variant만) */
+  static resolveLayoutFrame(rigging, state = {}) {
+    const layout = rigging && rigging.layout;
+    if (!layout || !Array.isArray(layout.layers) || layout.layers.length === 0) return null;
+    const cv = layout.canvas || {};
+    const cw = Number(cv.w) > 0 ? Number(cv.w) : 1024;
+    const ch = Number(cv.h) > 0 ? Number(cv.h) : 1024;
+    const r = rigging || {};
+    const em = state.emotion || "neutral";
+    const eyeState = state.eyeFrameState || "open";
+    const mouthState = state.mouthFrameState || "closed";
+    const viseme = state.viseme || "X";
+    const fade = state.fade === undefined ? 1 : Number(state.fade);
+    const eyeOpen = state.eyeOpenValue === undefined ? 1 : Number(state.eyeOpenValue);
+    const sway = Number(state.sway) || 0;
+    const lookX = Number(state.lookX) || 0;
+    const lookY = Number(state.lookY) || 0;
+
+    const active = {};
+    if (em === "singing" || (em === "happy" && eyeState === "closed")) active.eyes = "eyes_smile";
+    else if (eyeState === "closed") active.eyes = "eyes_closed";
+    else if (em === "surprised") active.eyes = "eyes_wide";
+    else if (eyeState === "half") active.eyes = "eyes_half";
+    else active.eyes = "eyes_open";
+    active.iris = (active.eyes === "eyes_open" || active.eyes === "eyes_half" || active.eyes === "eyes_wide") ? "iris" : "";
+    active.brow = em === "angry" ? "brow_angry" : (em === "sad" ? "brow_sad" : (em === "shy" ? "brow_calm" : "brow_neutral"));
+    let mouthSlot = "mouth_X";
+    if (mouthState !== "closed") {
+      mouthSlot = viseme !== "X" ? `mouth_${viseme}` : (mouthState === "open" ? "mouth_A" : "mouth_E");
+    } else if (em === "happy") mouthSlot = "mouth_happy";
+    else if (em === "surprised") mouthSlot = "mouth_surprised";
+    else if (em === "sad") mouthSlot = "mouth_sad";
+    else if (em === "angry") mouthSlot = "mouth_angry";
+    else if (em === "singing") mouthSlot = "mouth_O";
+    active.mouth = mouthSlot;
+    active.blush = em === "shy" ? "blush_shy" : "blush";
+    active.fx = (em === "happy" || em === "singing") ? "sparkle" : (em === "sad" ? "tear" : (em === "angry" ? "anger_mark" : ""));
+
+    const layers = layout.layers.slice().sort((a, b) => (Number(a && a.z) || 0) - (Number(b && b.z) || 0));
+    const ids = new Set(layers.map((l) => l && l.id));
+    const draw = [];
+    for (const layer of layers) {
+      if (!layer || !layer.id) continue;
+      if (layer.visible === false) continue;
+      const rect = layer.rect || {};
+      const x = Number(rect.x), y = Number(rect.y), w = Number(rect.w), h = Number(rect.h);
+      if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) continue;
+      const group = String(layer.group || "static");
+      let alpha = 1.0;
+      let opacity = layer.opacity === undefined ? 1.0 : Number(layer.opacity);
+      if (!Number.isFinite(opacity)) opacity = 1.0;
+      let dx = 0, dy = 0, sy = 1;
+      if (group === "eyes" || group === "iris" || group === "brow" || group === "mouth" || group === "blush" || group === "fx") {
+        let want = active[group] || "";
+        if (group === "mouth" && want && !ids.has(want)) want = ids.has("mouth_X") ? "mouth_X" : "";
+        if (!want || layer.id !== want) continue;
+        if (group === "blush") {
+          if (em === "shy" || em === "happy" || em === "singing") { alpha = fade; opacity = Math.max(opacity, 0.9); }
+        }
+        if (group === "fx") alpha = fade;
+        if ((layer.id === "eyes_open" || layer.id === "eyes_wide") && eyeOpen < 1) sy = Math.max(0.25, eyeOpen);
+      }
+      if (group === "iris") { dx += lookX; dy += lookY; }
+      const swayFactor = Number.isFinite(Number(layer.sway)) ? Number(layer.sway) : (group === "hair" ? 0.25 : 0);
+      if (swayFactor) dx += sway * swayFactor;
+      draw.push({
+        slot: layer.id,
+        file: layer.file || (r.cut_parts_mapping || {})[layer.id] || "",
+        x, y, w, h, z: Number(layer.z) || 0,
+        dx, dy, sy,
+        alpha: Math.max(0, Math.min(1, alpha)),
+        opacity: Math.max(0, Math.min(1, opacity)),
+      });
+    }
+    const fit = layout.fit || {};
+    const pivot = layout.pivot || {};
+    return {
+      canvas: { w: cw, h: ch },
+      fit: {
+        scale: Number.isFinite(Number(fit.scale)) ? Number(fit.scale) : 1,
+        offset_x: Number.isFinite(Number(fit.offset_x)) ? Number(fit.offset_x) : 0,
+        offset_y: Number.isFinite(Number(fit.offset_y)) ? Number(fit.offset_y) : 0,
+      },
+      pivot: {
+        x: Number.isFinite(Number(pivot.x)) ? Number(pivot.x) : cw / 2,
+        y: Number.isFinite(Number(pivot.y)) ? Number(pivot.y) : ch * 0.62,
+      },
+      draw,
+    };
   }
 
   setEmotion(emotion) {
@@ -284,8 +385,65 @@ window.AvatarRenderer = class AvatarRenderer {
     }
   }
 
+  _renderLayoutParts(ctx, W, H, lay) {
+    const r = this.rigging;
+    const headDeg = this.testOverrides.headTilt !== null ? Number(this.testOverrides.headTilt) : (r.headTilt ?? 0);
+    const breath = Math.sin(this.elapsed * 2.1) * 5 * (r.breathAmount ?? 1);
+    const cv = lay.canvas || {};
+    const unit = (Number(cv.w) > 0 ? Number(cv.w) : 1024) / 540; // 옛 540px 뷰 기준 수치를 캔버스 좌표로 환산
+    const sway = Math.sin(this.elapsed * 1.4) * 4 * (r.hairSway ?? 1) * unit;
+    const tilt = (headDeg * Math.PI) / 180 + Math.sin(this.elapsed * 0.9) * 0.015;
+    const lookX = ((r.eyeMoveX ?? 0) * 8 + this.pointerX * 3.5) * unit;
+    const lookY = ((r.eyeMoveY ?? 0) * 5 + this.pointerY * 2.0) * unit;
+    const { sx, sy } = this._computeSquash();
+    const fade = AvatarRenderer.easeOutCubic(this.emotionBlend);
+    const frame = AvatarRenderer.resolveLayoutFrame(r, {
+      emotion: this.emotion, eyeFrameState: this.eyeFrameState, eyeOpenValue: this.eyeOpenValue,
+      mouthFrameState: this.mouthFrameState, mouthOpenValue: this.mouthOpenValue, viseme: this.viseme,
+      fade, sway, lookX, lookY,
+    });
+    if (!frame) return;
+    const cw = frame.canvas.w, ch = frame.canvas.h;
+    const baseScale = Math.min(W / cw, H / ch) * frame.fit.scale;
+    ctx.save();
+    ctx.translate(W / 2, H * 0.56 + breath);
+    ctx.scale(sx, sy);
+    ctx.scale(baseScale, baseScale);
+    ctx.translate(-(cw / 2 + frame.fit.offset_x), -(ch / 2 + frame.fit.offset_y));
+    ctx.translate(frame.pivot.x, frame.pivot.y);
+    ctx.rotate(tilt * 0.5);
+    ctx.translate(-frame.pivot.x, -frame.pivot.y);
+    const eyeMul = r.eyeSize ?? 1;
+    const mouthMul = r.mouthSize ?? 1;
+    for (const d of frame.draw) {
+      const img = this.cutImages[d.slot];
+      if (!this._imgReady(img)) continue;
+      let mul = 1;
+      if (d.slot === "iris" || d.slot.startsWith("eyes_")) mul = eyeMul;
+      else if (d.slot.startsWith("mouth_")) mul = mouthMul;
+      const w = d.w * mul;
+      const h = d.h * d.sy * mul;
+      const cx = d.x + d.w / 2 + d.dx;
+      const cy = d.y + d.h / 2 + d.dy;
+      const alpha = d.alpha * d.opacity;
+      if (alpha < 0.999) {
+        ctx.save();
+        ctx.globalAlpha *= alpha;
+        ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
+        ctx.restore();
+      } else {
+        ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
+      }
+    }
+    ctx.restore();
+  }
+
   _renderCutParts(ctx, W, H) {
     const r = this.rigging;
+    if (r.layout && Array.isArray(r.layout.layers) && r.layout.layers.length > 0) {
+      this._renderLayoutParts(ctx, W, H, r.layout);
+      return;
+    }
     const headDeg = this.testOverrides.headTilt !== null ? Number(this.testOverrides.headTilt) : (r.headTilt ?? 0);
     const breath = Math.sin(this.elapsed * 2.1) * 5 * (r.breathAmount ?? 1);
     const sway = Math.sin(this.elapsed * 1.4) * 4 * (r.hairSway ?? 1);

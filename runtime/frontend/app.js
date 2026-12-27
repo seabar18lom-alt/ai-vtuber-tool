@@ -433,7 +433,7 @@ async function loadStudioChecklist() {
     const chk = await api(`/api/studio/checklist?pack=${encodeURIComponent(state.packId)}`);
     if (summary) {
       const segMsg = chk.external_segmenter?.installed ? "외부 자동 분할 CLI 연결됨" : "외부 자동 분할 미설치 (수동 드로잉 지원)";
-      summary.textContent = `필수 레이어 ${chk.completed_count}/${chk.total_required} 충족 · ${segMsg}`;
+      summary.textContent = `참고 체크리스트(작업을 막지 않음) · ${chk.completed_count}/${chk.total_required} · ${segMsg}`;
     }
     box.innerHTML = (chk.required_layers || []).map((item) => {
       const cls = item.present ? "chk-pill ok" : "chk-pill miss";

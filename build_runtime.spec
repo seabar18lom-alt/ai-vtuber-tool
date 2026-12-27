@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec — AI-Agent-Runtime.exe (v3.0.2, 콘솔 없는 초경량 실행기 전용 번들).
+"""PyInstaller spec — AI-Agent-Runtime.exe (v3.0.3, 콘솔 없는 초경량 실행기 전용 번들).
 
 포함: launch_runtime.pyw, runtime/* 중 실행기 모듈(preset_loader·worker_manager·runtime_server·
       brain_router·tts_engine·lipsync·autostart·updater·hardware), shared/{preset_store,safety},

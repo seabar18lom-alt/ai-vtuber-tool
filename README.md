@@ -1,16 +1,16 @@
-# AI 버튜버 제작 툴 v3.0.2 — AI-Character-Studio + AI-Agent-Runtime (2분리 구조)
+# AI 버튜버 제작 툴 v3.0.3 — AI-Character-Studio + AI-Agent-Runtime (2분리 구조)
 
 **만드는 프로그램(제작툴)** 과 **실행하는 프로그램(실행기)** 이 완전히 분리된 두 개의 Windows 프로그램입니다.
 v2.4.0 의 기능(아키 실제 파츠 41장·자동 파츠 분할/AI 시트/ZIP 매핑·Live2D 리깅 브리지·설치 마법사·자동 업데이트·무콘솔 로깅)을
 모두 이어받았습니다.
 
 ## 설치 (Windows 11)
-- **`AI-VTuber-Tool-Setup-v3.0.2.exe`** (통합 설치): 두 프로그램과 기본 프리셋 `aki` 를 한 번에 설치합니다.
+- **`AI-VTuber-Tool-Setup-v3.0.3.exe`** (통합 설치): 두 프로그램과 기본 프리셋 `aki` 를 한 번에 설치합니다.
   - `%LOCALAPPDATA%\Programs\AI-Character-Studio\AI-Character-Studio.exe` — 모습·AI 제작용 툴
   - `%LOCALAPPDATA%\Programs\AI-Agent-Runtime\AI-Agent-Runtime.exe` — 만든 프리셋을 불러와 실행하는 초경량 실행기
   - 시작 메뉴/바탕화면 바로가기 2개 · 관리자 권한 불필요 · 제거해도 `Presets\` 와 `Runtime\workers\` 기억은 보존
-- **`AI-Agent-Runtime-Setup-v3.0.2.exe`**: 실행기만 필요한 사람에게 주는 초경량 단독 설치 파일.
-- 포터블 ZIP 2종(`AI-Character-Studio-Portable-v3.0.2.zip`, `AI-Agent-Runtime-Portable-v3.0.2.zip`)과 `.sha256` 도 같은 Release 에 있습니다.
+- **`AI-Agent-Runtime-Setup-v3.0.3.exe`**: 실행기만 필요한 사람에게 주는 초경량 단독 설치 파일.
+- 포터블 ZIP 2종(`AI-Character-Studio-Portable-v3.0.3.zip`, `AI-Agent-Runtime-Portable-v3.0.3.zip`)과 `.sha256` 도 같은 Release 에 있습니다.
 
 ## 사용 흐름
 1. **AI-Character-Studio** 를 엽니다 → 기본 프리셋 `아키(Aki)` 가 열립니다(첫 실행 시 내장 파츠 41장으로 자동 시드).
@@ -38,6 +38,7 @@ v2.4.0 의 기능(아키 실제 파츠 41장·자동 파츠 분할/AI 시트/ZIP
 - v3.0.1: 프리셋 카드/목록의 썸네일 그림은 표시하지 않습니다(파일과 API `thumbnail_url` 은 보존).
 - v3.0.2: 구버전에서 올라온 `Presets\aki` 에 없는 `appearance/` 자산(파츠 PNG 41장·`rigging.json`·`appearance.json`·`README_PARTS.md`)을 Studio(세션·열기·시드)와 설치 프로그램이 빠진 파일만 시드에서 보충합니다(사용자 파츠·설정은 덮지 않음, 멱등). Studio 는 복구 직후 이미 열려 있던 빈 작업 사본(`.studio-work/aki`)도 최신화해 "파츠 PNG 0장" 대체 그림이 뜨지 않습니다. Runtime 은 읽기 전용 계약 그대로 아무것도 쓰지 않습니다.
 - v3.0.2: `settings.json` 의 `presets_dir` 를 기본값이 아닌 커스텀 폴더(예: `%LOCALAPPDATA%\Programs\AI-VTuber-Tool\agent-presets`)로 바꿔 둔 사용자도 Studio 를 열기만 하면 그 폴더의 `aki\appearance` 가 자동 복구됩니다. 설치 프로그램도 `settings.json` 의 `presets_dir` 를 읽어 그 폴더에 빠진 시드 파일만 보충합니다.
+- v3.0.3: 아키 파츠 배치를 **데이터 주도**(`appearance/rigging.json` 의 `layout`: 원본 캔버스 좌표 `rect {x,y,w,h}`·`z`·`visible`·`group`)로 바꿔 기준 일러스트 모양대로 조립합니다. `avatar.js` 가 `layout` 을 그대로 그리고, 없으면 옛 하드코딩 좌표 폴백을 씁니다. `hair_top` 은 아호게를 제거한 `common-hair/01_04_noahoge.png` 로 그리며(원본 보존), 기존 `Presets\aki` 의 `rigging.json` 에도 Studio 열기 시 `layout` 이 자동 병합됩니다(사용자 설정 보존·멱등). 필수 레이어 체크리스트는 참고용으로만 표시되어 작업을 막지 않습니다.
 
 ## 개발·실행 (소스에서)
 ```bat
@@ -53,6 +54,6 @@ install.bat
 - Windows 빌드: `.github/workflows/build-windows-exe.yml` (태그 `v*` 푸시 시 빌드·검증·Release 발행)
 
 ## 문서
-- `CHANGELOG_v3.0.2.md` — 변경 상세(v3.0.2) · `CHANGELOG_v3.0.1.md` — v3.0.1 변경 상세 · `CHANGELOG_v3.0.0.md` — v3.0.0 변경 상세 · `TEST_CHECKLIST_5MIN.md` — 5분 체크리스트
+- `CHANGELOG_v3.0.3.md` — 변경 상세(v3.0.3) · `CHANGELOG_v3.0.2.md` — 변경 상세(v3.0.2) · `CHANGELOG_v3.0.1.md` — v3.0.1 변경 상세 · `CHANGELOG_v3.0.0.md` — v3.0.0 변경 상세 · `TEST_CHECKLIST_5MIN.md` — 5분 체크리스트
 - `THIRD_PARTY_NOTICES.md` — 오픈소스 고지(Live2D Cubism Core 미번들 명시) · `CREDITS.md`
 - 로그: 제작툴 `logs/studio_YYYYMMDD.log`, 실행기 `logs/runtime_YYYYMMDD.log`, 워커 `Runtime/workers/<id>/logs/worker_*.log`

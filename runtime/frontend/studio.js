@@ -1,4 +1,4 @@
-/* AI-Character-Studio v3.0.2 — 도킹형 제작툴 프론트엔드 (외형·리그·지능·설정·그리기 워크벤치 연동) */
+/* AI-Character-Studio v3.0.3 — 도킹형 제작툴 프론트엔드 (외형·리그·지능·설정·그리기 워크벤치 연동) */
 (() => {
   "use strict";
 
@@ -565,8 +565,9 @@
     if (!box) return;
     if (chk.error) { summary.textContent = `체크리스트 조회 오류: ${chk.error}`; box.innerHTML = ""; return; }
     const seg = chk.external_segmenter && chk.external_segmenter.installed ? "외부 자동 분할 CLI 연결됨" : "외부 자동 분할 미설치";
-    summary.textContent = `필수 레이어 ${chk.completed_count ?? 0}/${chk.total_required ?? 0} 충족 · ${seg}`;
-    box.innerHTML = (chk.required_layers || []).map((it) => `<div class="check-item ${it.present ? "ok" : "missing"}" title="${esc((it.sources || []).join(", ") || "미등록")}"><span>${esc(it.label || it.key)}</span><strong>${it.present ? "✓" : "○"}</strong></div>`).join("");
+    // v3.0.3: 체크리스트는 참고용 — 부족한 슬롯이 있어도 작업을 막지 않는다.
+    summary.textContent = `참고 체크리스트(작업을 막지 않음) · ${chk.completed_count ?? 0}/${chk.total_required ?? 0} · ${seg}`;
+    box.innerHTML = (chk.required_layers || []).map((it) => `<div class="check-item ${it.present ? "ok" : "missing"}" title="${esc((it.sources || []).join(", ") || "미등록 — 외형 스튜디오 레이어에서 직접 지정할 수 있습니다")}"><span>${esc(it.label || it.key)}</span><strong>${it.present ? "✓" : "참고"}</strong></div>`).join("");
   }
   async function loadAutoSegmentInfo() { try { await api(`/api/studio/checklist?pack=${encodeURIComponent(state.presetId)}`); } catch {} }
 
@@ -948,7 +949,7 @@
   }
   function showAbout() {
     const s = state.session || {};
-    banner(`AI-Character-Studio v${s.version || "3.0.2"} · 프리셋 폴더: ${s.presets_dir || "-"} · 작업 사본: ${s.work_root || "-"}`, 10000);
+    banner(`AI-Character-Studio v${s.version || "3.0.3"} · 프리셋 폴더: ${s.presets_dir || "-"} · 작업 사본: ${s.work_root || "-"}`, 10000);
   }
   function fillPartsPath() {
     const wr = (state.session && state.session.work_root) || "";

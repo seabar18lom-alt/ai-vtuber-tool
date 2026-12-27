@@ -52,15 +52,15 @@ class TestV302AppearanceRepair(unittest.TestCase):
 
             rep = preset_store.repair_preset_folder("aki", presets)
             self.assertTrue(rep["ok"])
-            self.assertIn("appearance:41", rep["repaired"])
+            self.assertIn("appearance:42", rep["repaired"])
             self.assertTrue(rep["changed"])
 
             pngs = list((aki / "appearance" / "parts").rglob("*.png"))
-            self.assertEqual(len(pngs), 41)
+            self.assertEqual(len(pngs), 42)
             self.assertTrue((aki / "appearance" / "rigging.json").is_file())
 
             after = preset_store.inspect_preset_parts("aki", presets)
-            self.assertEqual(after["total_pngs"], 41)
+            self.assertEqual(after["total_pngs"], 42)
             self.assertTrue(after["has_cut_pack"])
             self.assertEqual(after["warning"], "")
 
@@ -96,13 +96,13 @@ class TestV302AppearanceRepair(unittest.TestCase):
             rep = preset_store.repair_preset_folder("aki", presets)
             self.assertTrue(rep["ok"])
             # 사용자 파츠 1장은 이미 있으므로 나머지 40장만 복구
-            self.assertIn("appearance:40", rep["repaired"])
+            self.assertIn("appearance:41", rep["repaired"])
             self.assertEqual((aki / "appearance" / custom_part_rel).read_bytes(), custom_part_bytes)
             self.assertEqual((aki / "appearance" / "rigging.json").read_bytes(), custom_rig_bytes)
             self.assertEqual((aki / "appearance" / "appearance.json").read_bytes(), custom_spec_bytes)
-            self.assertEqual(len(list((aki / "appearance" / "parts").rglob("*.png"))), 41)
+            self.assertEqual(len(list((aki / "appearance" / "parts").rglob("*.png"))), 42)
             after = preset_store.inspect_preset_parts("aki", presets)
-            self.assertEqual(after["total_pngs"], 41)
+            self.assertEqual(after["total_pngs"], 42)
             self.assertTrue(after["has_cut_pack"])
 
             # 2회 실행은 아무것도 바꾸지 않는다(멱등) + 사용자 파일 바이트 동일
@@ -124,7 +124,7 @@ class TestV302AppearanceRepair(unittest.TestCase):
 
             rep = preset_store.repair_preset_folder("aki", presets, allow_write=False)
             self.assertTrue(rep["ok"])
-            self.assertNotIn("appearance:41", rep["repaired"])
+            self.assertNotIn("appearance:42", rep["repaired"])
             self.assertEqual(rep["files"], [])
 
             after = {p.relative_to(presets).as_posix(): p.read_bytes() for p in presets.rglob("*") if p.is_file()}
@@ -149,7 +149,7 @@ class TestV302AppearanceRepair(unittest.TestCase):
             with mock.patch.object(preset_store, "resolve_seed_pack_dir", return_value=None):
                 rep = preset_store.repair_preset_folder("aki", presets)
             self.assertTrue(rep["ok"])
-            self.assertNotIn("appearance:41", rep["repaired"])
+            self.assertNotIn("appearance:42", rep["repaired"])
             self.assertFalse((aki / "appearance").exists())
             loaded = preset_store.load_preset("aki", presets)
             self.assertEqual(loaded["id"], "aki")
@@ -192,11 +192,11 @@ class TestV302AppearanceRepair(unittest.TestCase):
                     card = {c["id"]: c for c in sess["presets"]}["aki"]
                     self.assertEqual(card["status"], "ok")
                     self.assertEqual(card["missing_files"], [])
-                    self.assertEqual(card["parts_status"]["total_pngs"], 41)
+                    self.assertEqual(card["parts_status"]["total_pngs"], 42)
                     self.assertTrue(card["parts_status"]["has_cut_pack"])
                     self.assertEqual(card["parts_status"]["warning"], "")
                     self.assertTrue((aki / "appearance" / "rigging.json").is_file())
-                    self.assertEqual(len(list((aki / "appearance" / "parts").rglob("*.png"))), 41)
+                    self.assertEqual(len(list((aki / "appearance" / "parts").rglob("*.png"))), 42)
 
                     # 세션에서 저장본은 복구됐지만 작업 사본은 아직 빈 상태 → 열기에서 최신화
                     r = client.post("/api/studio/presets/open", json={"preset_id": "aki"})
@@ -204,11 +204,11 @@ class TestV302AppearanceRepair(unittest.TestCase):
                     body = r.json()
                     self.assertTrue(body["ok"])
                     ps = body["parts_status"]
-                    self.assertEqual(ps["total_pngs"], 41)
+                    self.assertEqual(ps["total_pngs"], 42)
                     self.assertTrue(ps["has_cut_pack"])
                     self.assertEqual(ps["warning"], "")
                     self.assertIn("common-face-eyes/01_01.png", ps["files"])
-                    self.assertEqual(preset_store.inspect_preset_parts("aki", presets / ".studio-work")["total_pngs"], 41)
+                    self.assertEqual(preset_store.inspect_preset_parts("aki", presets / ".studio-work")["total_pngs"], 42)
 
     # (e-2) 미저장 변경이 있는 작업 사본은 편집을 보존한 채 빠진 appearance 만 보충
     def test_studio_open_keeps_dirty_work_copy_edits_and_adds_missing_parts(self):
@@ -240,7 +240,7 @@ class TestV302AppearanceRepair(unittest.TestCase):
                     r = client.post("/api/studio/presets/open", json={"preset_id": "aki"})
                     self.assertEqual(r.status_code, 200, r.text)
                     body = r.json()
-                    self.assertEqual(body["parts_status"]["total_pngs"], 41)
+                    self.assertEqual(body["parts_status"]["total_pngs"], 42)
                     self.assertTrue(body["parts_status"]["has_cut_pack"])
                     self.assertEqual(body["parts_status"]["warning"], "")
                     self.assertEqual(body["preset"]["name"], "사용자 미저장 이름")
@@ -263,11 +263,11 @@ class TestV302AppearanceRepair(unittest.TestCase):
                 # presets_dir 인자 없이도 settings.json 의 커스텀 폴더를 기준으로 복구해야 한다
                 rep = preset_store.repair_preset_folder("aki")
                 self.assertTrue(rep["ok"])
-                self.assertIn("appearance:41", rep["repaired"])
-                self.assertEqual(len(list((aki / "appearance" / "parts").rglob("*.png"))), 41)
+                self.assertIn("appearance:42", rep["repaired"])
+                self.assertEqual(len(list((aki / "appearance" / "parts").rglob("*.png"))), 42)
                 self.assertTrue((aki / "appearance" / "rigging.json").is_file())
                 parts = preset_store.inspect_preset_parts("aki")
-                self.assertEqual(parts["total_pngs"], 41)
+                self.assertEqual(parts["total_pngs"], 42)
                 self.assertTrue(parts["has_cut_pack"])
                 self.assertEqual(parts["warning"], "")
                 self.assertFalse((data_root / "Presets" / "aki").exists(), "기본 경로에 새 프리셋을 만들지 않는다")
@@ -310,12 +310,12 @@ class TestV302AppearanceRepair(unittest.TestCase):
                     card = {c["id"]: c for c in sess["presets"]}["aki"]
                     self.assertEqual(card["status"], "ok")
                     self.assertEqual(card["missing_files"], [])
-                    self.assertEqual(card["parts_status"]["total_pngs"], 41)
+                    self.assertEqual(card["parts_status"]["total_pngs"], 42)
                     self.assertTrue(card["parts_status"]["has_cut_pack"])
                     self.assertEqual(card["parts_status"]["warning"], "")
                     self.assertTrue((custom_presets / "aki" / "appearance" / "rigging.json").is_file())
                     self.assertEqual(
-                        len(list((custom_presets / "aki" / "appearance" / "parts").rglob("*.png"))), 41
+                        len(list((custom_presets / "aki" / "appearance" / "parts").rglob("*.png"))), 42
                     )
                     self.assertFalse((data_root / "Presets" / "aki").exists())
 
@@ -324,18 +324,18 @@ class TestV302AppearanceRepair(unittest.TestCase):
                     body = r.json()
                     self.assertTrue(body["ok"])
                     ps = body["parts_status"]
-                    self.assertEqual(ps["total_pngs"], 41)
+                    self.assertEqual(ps["total_pngs"], 42)
                     self.assertTrue(ps["has_cut_pack"])
                     self.assertEqual(ps["warning"], "")
                     self.assertEqual(
                         preset_store.inspect_preset_parts("aki", custom_presets / ".studio-work")["total_pngs"],
-                        41,
+                        42,
                     )
 
     def test_installers_ship_missing_aki_appearance_without_overwrite(self):
         for name in ("setup_suite.iss", "setup_runtime.iss"):
             text = (ROOT_DIR / "installer" / name).read_text(encoding="utf-8-sig")
-            self.assertIn('#define AppVersion "3.0.2"', text)
+            self.assertIn('#define AppVersion "3.0.3"', text)
             line = next(
                 (ln for ln in text.splitlines() if 'Source: "{#RuntimeStageDir}\\seed\\aki\\appearance\\*"' in ln and "Source:" in ln),
                 "",

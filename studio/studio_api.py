@@ -1,4 +1,4 @@
-"""AI-Character-Studio v3.0.2 전용 API 라우터 (`/api/studio/*`, `/preset-assets/*`, `/api/studio/paint/*`).
+"""AI-Character-Studio v3.0.3 전용 API 라우터 (`/api/studio/*`, `/preset-assets/*`, `/api/studio/paint/*`).
 
 - 공용 프리셋 저장소(`shared.preset_store`)의 작업 사본(`Presets/.studio-work/<id>`)을 편집한다.
 - `save` 는 스테이징 → 원자적 교체(`save_work_copy`)로 `Presets/<id>` 에 저장한다.
@@ -197,6 +197,10 @@ def _sync_work_copy_after_repair(pid: str) -> bool:
             )
             return True
         stats = preset_store.copy_missing_appearance_files(root / pid, wr / pid)
+        try:
+            preset_store.ensure_aki_layout(wr / pid, seed_dir=root / pid)
+        except Exception:
+            pass
         if stats.get("total"):
             logger.info("미저장 작업 사본에 빠진 appearance %s개를 보충했습니다 preset=%s", stats["total"], pid)
             return True
@@ -213,6 +217,13 @@ def _bundle(preset_id: str) -> Dict[str, Any]:
         preset_store.open_work_copy(pid)
     else:
         _sync_work_copy_after_repair(pid)
+    # v3.0.3: 작업 사본 rigging.json 에도 시드 layout(원본 좌표 레이어)을 병합한다(사용자 설정·편집 보존).
+    if pid == preset_store.DEFAULT_PRESET_ID:
+        try:
+            if preset_store.ensure_aki_layout(wr / pid):
+                logger.info("작업 사본 rigging.json 에 aki layout 병합 preset=%s", pid)
+        except Exception as exc:
+            logger.warning("작업 사본 layout 병합 실패 preset=%s: %s", pid, exc)
     loaded = preset_store.load_preset(pid, wr)
     work_dir = wr / pid
     pack = _pack_for_studio(pid)

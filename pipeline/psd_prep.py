@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+import logging
+
 import base64
 import datetime
 import hashlib
@@ -32,6 +34,7 @@ from pipeline.live2d_bridge import (
 from runtime.paths import resolve_app_dir, resolve_packs_root, subprocess_no_window_kwargs
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+logger = logging.getLogger("vtuber.psd_prep")
 MAX_FRAME_PNG_BYTES = 10 * 1024 * 1024  # 10 MB
 STUDIO_ID_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 
@@ -442,6 +445,20 @@ def get_layer_checklist(pack_id: str, base_dir: Path | None = None) -> Dict[str,
             if p.is_file() and "_preview" not in p.parts
         )
 
+    # v3.0.3: layout(원본 좌표 레이어)이 있으면 그 레이어 id·파일도 체크리스트 근거로 센다.
+    layout_tokens: List[str] = []
+    try:
+        rig_path = appearance_dir / "rigging.json"
+        if rig_path.is_file():
+            rig_doc = json.loads(rig_path.read_text(encoding="utf-8"))
+            lay = rig_doc.get("layout") if isinstance(rig_doc, dict) else None
+            if isinstance(lay, dict) and isinstance(lay.get("layers"), list):
+                for lay_item in lay["layers"]:
+                    if isinstance(lay_item, dict) and lay_item.get("id"):
+                        layout_tokens.append(f"layout:{str(lay_item.get('id')).lower()} {str(lay_item.get('file') or '').lower()}")
+    except Exception:
+        layout_tokens = []
+
     items: List[Dict[str, Any]] = []
     missing_keys: List[str] = []
 
@@ -462,6 +479,9 @@ def get_layer_checklist(pack_id: str, base_dir: Path | None = None) -> Dict[str,
             if any(h in low for h in hints):
                 sources.append(f"parts:{rel}")
 
+        for tok in layout_tokens:
+            if any(h in tok for h in hints):
+                sources.append(tok)
         present = len(sources) > 0
         if not present:
             missing_keys.append(key)
@@ -486,6 +506,10 @@ def get_layer_checklist(pack_id: str, base_dir: Path | None = None) -> Dict[str,
         "total_required": len(REQUIRED_LAYER_SPECS),
         "missing_keys": missing_keys,
         "ready_for_rigging": len(missing_keys) == 0,
+        # v3.0.3: 체크리스트는 참고용 — 부족한 슬롯이 있어도 자동 분리·저장·내보내기를 막지 않는다.
+        "advisory": True,
+        "blocking": False,
+        "note": "참고 체크리스트입니다. 부족한 슬롯이 있어도 작업을 막지 않으며, Studio 레이어에서 직접 지정할 수 있습니다.",
         "studio_layer_count": len(studio_doc.get("layers", [])),
         "parts_png_count": len(existing_part_files),
         "external_segmenter": {
@@ -733,10 +757,9 @@ def export_rig_pack(
                 "appearance/parts/에 유효한 PNG 파츠를 준비해 주세요."
             )
 
-        if not allow_incomplete and checklist["missing_keys"]:
-            raise ValueError(
-                f"필수 레이어가 누락되어 내보낼 수 없습니다: {', '.join(checklist['missing_keys'])}"
-            )
+        # v3.0.3: 체크리스트 미충족은 참고 표시일 뿐 내보내기를 막지 않는다(allow_incomplete=False 명시 시에도 기록만).
+        if checklist["missing_keys"]:
+            logger.info("참고 체크리스트 미충족(작업 계속): %s", ", ".join(checklist["missing_keys"]))
 
         manifest = {
             "schema_version": "2.2.0",
