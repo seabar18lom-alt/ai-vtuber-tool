@@ -768,7 +768,7 @@ class TestV300StudioApi(unittest.TestCase):
 
                 sess = client.get("/api/studio/session").json()
                 self.assertTrue(sess["ok"])
-                self.assertEqual(sess["version"], "3.0.1")
+                self.assertEqual(sess["version"], "3.0.2")
                 self.assertEqual(sess["product"], "studio")
                 self.assertEqual(Path(sess["presets_dir"]), presets.resolve())
                 self.assertIn("krita", sess["editors"])
@@ -1292,11 +1292,12 @@ class TestV300EntryPointsAndPackaging(unittest.TestCase):
     def test_docs_and_notices_present(self):
         self.assertTrue((ROOT_DIR / "CHANGELOG_v3.0.0.md").is_file())
         self.assertTrue((ROOT_DIR / "CHANGELOG_v3.0.1.md").is_file())
+        self.assertTrue((ROOT_DIR / "CHANGELOG_v3.0.2.md").is_file())
         notices = (ROOT_DIR / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
         self.assertIn("Live2D Cubism Core", notices)
         self.assertIn("포함·배포하지 않는다", notices)
         checklist = (ROOT_DIR / "TEST_CHECKLIST_5MIN.md").read_text(encoding="utf-8")
-        self.assertIn("v3.0.1", checklist)
+        self.assertIn("v3.0.2", checklist)
         self.assertIn("AI-Character-Studio", checklist)
         self.assertIn("AI-Agent-Runtime", checklist)
         readme = (ROOT_DIR / "README.md").read_text(encoding="utf-8")

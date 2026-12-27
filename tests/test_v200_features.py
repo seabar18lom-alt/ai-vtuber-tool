@@ -94,9 +94,9 @@ def _make_release_zip(zip_path: Path, extra_files: dict[str, bytes] | None = Non
 
 class TestV200VersionConfigAndPaths(unittest.TestCase):
     def test_version_and_default_config_contract(self):
-        self.assertEqual(APP_VERSION, "3.0.1")
+        self.assertEqual(APP_VERSION, "3.0.2")
         default_cfg = json.loads((ROOT_DIR / "config" / "default_config.json").read_text(encoding="utf-8"))
-        self.assertEqual(default_cfg["version"], "3.0.1")
+        self.assertEqual(default_cfg["version"], "3.0.2")
         self.assertTrue(default_cfg["updater"]["enabled"])
         self.assertEqual(default_cfg["updater"]["manifest_url"], DEFAULT_UPDATER_MANIFEST_URL)
         # v3.0.1: 기본 auto_apply=true (실행 시 자동 적용), defaults_rev=2 (구버전 설정 1회 승계)
@@ -106,6 +106,7 @@ class TestV200VersionConfigAndPaths(unittest.TestCase):
         self.assertTrue((ROOT_DIR / "CHANGELOG_v2.4.0.md").exists())
         self.assertTrue((ROOT_DIR / "CHANGELOG_v3.0.0.md").exists())
         self.assertTrue((ROOT_DIR / "CHANGELOG_v3.0.1.md").exists())
+        self.assertTrue((ROOT_DIR / "CHANGELOG_v3.0.2.md").exists())
         self.assertTrue((ROOT_DIR / "CHANGELOG_v2.3.1.md").exists())
 
     def test_save_and_load_app_config_strips_raw_secrets(self):
@@ -426,7 +427,7 @@ class TestV200UpdaterEndToEnd(unittest.TestCase):
 class TestV200EnvCheckAndServerAPI(unittest.TestCase):
     def test_check_env_includes_gpu_cuda_ffmpeg_and_updater_channel(self):
         res = run_checks(pack_id="aki", port=8765, ignore_port_in_use=True, check_remote_updater=False)
-        self.assertEqual(res["version"], "3.0.1")
+        self.assertEqual(res["version"], "3.0.2")
         names = {c["name"] for c in res["checks"]}
         for expected in ("Python 버전", "필수 패키지", "GPU / CUDA (선택)", "FFmpeg", "업데이트 채널"):
             self.assertIn(expected, names)
@@ -452,7 +453,7 @@ class TestV200EnvCheckAndServerAPI(unittest.TestCase):
         client = TestClient(app)
         h = client.get("/api/health")
         self.assertEqual(h.status_code, 200)
-        self.assertEqual(h.json()["version"], "3.0.1")
+        self.assertEqual(h.json()["version"], "3.0.2")
 
         p = client.get("/api/pipeline/status?pack=aki")
         self.assertEqual(p.status_code, 200)

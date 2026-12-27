@@ -1,11 +1,11 @@
-﻿; AI-Agent-Runtime v3.0.1 — 초경량 단독 인스톨러 (실행기만 필요한 사람에게 주는 파일)
+﻿; AI-Agent-Runtime v3.0.2 — 초경량 단독 인스톨러 (실행기만 필요한 사람에게 주는 파일)
 ; - AI-Agent-Runtime.exe 하나만 설치: %LOCALAPPDATA%\Programs\AI-Agent-Runtime\
 ; - 제작툴(AI-Character-Studio)에서 저장한 프리셋 폴더를 읽기 전용으로 열어 카드로 실행한다.
 ; - 기본 프리셋 aki(실제 파츠 41장)를 Presets\aki 에 안전 시드(already exists → never overwrite).
 ; - 제거 시 Presets\ 와 Runtime\workers\ 기억은 보존한다.
 
 #ifndef AppVersion
-  #define AppVersion "3.0.1"
+  #define AppVersion "3.0.2"
 #endif
 
 #ifndef RuntimeStageDir
@@ -55,6 +55,8 @@ Source: "{#RuntimeStageDir}\seed\aki\voice\voice.json"; DestDir: "{#PresetsRoot}
 Source: "{#RuntimeStageDir}\seed\aki\brain\brain.json"; DestDir: "{#PresetsRoot}\aki\brain"; Flags: onlyifdoesntexist uninsneveruninstall ignoreversion
 Source: "{#RuntimeStageDir}\seed\aki\brain\character.json"; DestDir: "{#PresetsRoot}\aki\brain"; Flags: onlyifdoesntexist uninsneveruninstall ignoreversion
 Source: "{#RuntimeStageDir}\seed\aki\memory\memory.json"; DestDir: "{#PresetsRoot}\aki\memory"; Flags: onlyifdoesntexist uninsneveruninstall ignoreversion
+; v3.0.2: 기존 aki 프리셋에 있어도 빠진 appearance 자산(파츠 PNG 41장·rigging.json·appearance.json 등)만 보충
+Source: "{#RuntimeStageDir}\seed\aki\appearance\*"; DestDir: "{#PresetsRoot}\aki\appearance"; Flags: onlyifdoesntexist uninsneveruninstall ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

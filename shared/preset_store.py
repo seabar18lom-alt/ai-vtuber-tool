@@ -1,4 +1,4 @@
-"""공용 프리셋 저장소 계약 v1 (v3.0.0 — Studio 쓰기 / Runtime 읽기 전용).
+"""공용 프리셋 저장소 계약 v1 (v3.0.2 — Studio 쓰기 / Runtime 읽기 전용).
 
 한눈에 보는 계약:
 - 기본 폴더: `%LOCALAPPDATA%\\AI-VTuber-Tool\\Presets\\` (환경변수 `AI_VTUBER_PRESETS_DIR` 우선,
@@ -492,13 +492,75 @@ def _fallback_json_section(pid: str, key: str) -> Dict[str, Any]:
     return _generic_section_default(key)
 
 
+def copy_missing_appearance_files(
+    source_preset_dir: Path | str,
+    target_preset_dir: Path | str,
+    *,
+    created_files: Optional[List[str]] = None,
+) -> Dict[str, int]:
+    """v3.0.2 — `source_preset_dir/appearance` 아래 파일 중 대상 프리셋에 **없는 파일만** 복사한다.
+
+    - 이미 있는 사용자 파츠·rigging.json·appearance.json 은 절대 덮어쓰지 않는다(멱등).
+    - 숨김 파일·`__pycache__`·`_preview`·프리셋 폴더 밖을 가리키는 심볼릭 링크는 건너뛴다.
+    - 반환: {"pngs": 복사한 PNG 수, "meta": PNG 외 파일 수, "total": 전체 복사 수}
+    """
+    stats: Dict[str, int] = {"pngs": 0, "meta": 0, "total": 0}
+    try:
+        src_preset = Path(source_preset_dir).resolve()
+        src_root = (src_preset / "appearance").resolve()
+        dst_preset = Path(target_preset_dir).resolve()
+        src_root.relative_to(src_preset)
+    except Exception:
+        return stats
+    if not src_root.is_dir():
+        return stats
+    for src in sorted(src_root.rglob("*")):
+        try:
+            if not src.is_file():
+                continue
+            if not _is_within(src.resolve(), src_root):
+                continue
+            rel_path = src.relative_to(src_root)
+            if any(part.startswith(".") or part in SKIP_COPY_NAMES or part == "_preview" for part in rel_path.parts):
+                continue
+            rel = safe_rel_path(rel_path.as_posix(), field="appearance")
+            dest = dst_preset / "appearance" / rel
+            if not _is_within(dest, dst_preset):
+                continue
+            if dest.exists() or src.resolve() == dest.resolve():
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.parent / f".{dest.name}.{uuid.uuid4().hex[:8]}.tmp"
+            try:
+                shutil.copy2(src, tmp)
+                os.replace(str(tmp), str(dest))
+            finally:
+                if tmp.exists():
+                    try:
+                        tmp.unlink()
+                    except Exception:
+                        pass
+            if created_files is not None:
+                created_files.append(f"appearance/{rel}")
+            stats["total"] += 1
+            if dest.suffix.lower() == ".png":
+                stats["pngs"] += 1
+            else:
+                stats["meta"] += 1
+        except Exception:
+            continue  # 파일 하나 실패가 전체 복구·프리셋 열기를 막지 않는다
+    return stats
+
+
 def repair_preset_folder(preset_id: str, presets_dir: Path | str | None = None, *, allow_write: bool = True) -> Dict[str, Any]:
-    """v3.0.1 — 구버전 프리셋의 빠진 참조 파일(voice/brain/memory/thumbnail)을 자동 복구한다.
+    """v3.0.2 — 구버전 프리셋의 빠진 참조 파일과 aki appearance 자산을 자동 복구한다.
 
     - 이미 있는 사용자 파일·파츠·설정은 절대 건드리지 않는다(빠진 파일만 생성).
     - 시드/템플릿으로 채울 수 있으면 채우고, 썸네일처럼 채울 수 없는 참조는 매니페스트에서만 무시한다.
+    - 기본 프리셋 aki 는 `appearance/parts/**.png` 41장·`rigging.json`·`appearance.json`(시드에 있으면)·`README_PARTS.md`
+      중 대상 프리셋에 없는 파일만 시드에서 보충한다(`repaired` 에 "appearance:41" 형식으로 기록).
     - 매니페스트를 바꿀 땐 원본을 `.backup/repair-<id>/preset.json` 에 보관하고 `files` 해시 목록을 갱신한다.
-    - Runtime 은 읽기 전용 계약이므로 `allow_write=False`(기본 호출은 Studio/시드 측만).
+    - Runtime 은 읽기 전용 계약이므로 `allow_write=False`(아무것도 쓰지 않음 · 기본 호출은 Studio/시드 측만).
     """
     pid = validate_preset_id(preset_id)
     root = resolve_presets_dir(presets_dir).resolve()
@@ -587,6 +649,20 @@ def repair_preset_folder(preset_id: str, presets_dir: Path | str | None = None, 
         if not (pdir / char_rel).is_file() and _seed_template_file(pid, "character") is not None:
             if _restore_file("character", char_rel):
                 res["repaired"].append("character")
+
+    # 2.5) v3.0.2: 기본 프리셋 aki 의 appearance 자산(파츠 PNG·rigging.json·appearance.json·README) 중
+    #   대상 프리셋에 없는 파일만 시드에서 보충한다(사용자 파츠·설정은 덮지 않음, 멱등).
+    if pid == DEFAULT_PRESET_ID and allow_write:
+        try:
+            seed_dir = resolve_seed_pack_dir(pid)
+            if seed_dir is not None:
+                app_stats = copy_missing_appearance_files(seed_dir, pdir, created_files=created_files)
+                if app_stats.get("pngs"):
+                    res["repaired"].append(f"appearance:{app_stats['pngs']}")
+                if app_stats.get("meta"):
+                    res["repaired"].append(f"appearance-meta:{app_stats['meta']}")
+        except Exception:
+            pass  # 시드 없음·쓰기 불가 시 조용히 건너뛰고 프리셋은 정상 열림
 
     # 3) thumbnail 참조가 깨졌으면 참조만 정리(파일은 자동 생성하지 않음 — UI에도 표시하지 않음)
     tval = manifest.get("thumbnail")
@@ -1077,7 +1153,7 @@ def build_preset_from_pack(
     description: str = "",
     wake_phrases: Optional[List[str]] = None,
     tags: Optional[List[str]] = None,
-    created_by: str = "AI-Character-Studio 3.0.1",
+    created_by: str = "AI-Character-Studio 3.0.2",
 ) -> Dict[str, Any]:
     """character-pack 레이아웃 폴더(또는 이미 완성된 프리셋 폴더)를 프리셋 계약 폴더로 변환해 out_dir 에 쓴다."""
     pid = validate_preset_id(preset_id)

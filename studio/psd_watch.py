@@ -1,4 +1,4 @@
-"""외부 그림툴(Krita / Clip Studio Paint) PSD 자동 감시 리로드 + 순수 Python PSD 레이어 추출기 (v3.0.1).
+"""외부 그림툴(Krita / Clip Studio Paint) PSD 자동 감시 리로드 + 순수 Python PSD 레이어 추출기 (v3.0.2).
 
 - 지정한 PSD 파일의 (mtime, size) → 안정화(연속 동일 폴링) → SHA-256 변화를 감지한다.
   (`~$*.psd`, `*.psd~`, `*.tmp`, `*.part`, `.lock` 같은 임시/잠금 파일은 무시)

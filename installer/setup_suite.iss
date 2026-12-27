@@ -1,4 +1,4 @@
-﻿; AI 버튜버 제작 툴 v3.0.1 — 통합(2프로그램) Inno Setup 6 인스톨러
+﻿; AI 버튜버 제작 툴 v3.0.2 — 통합(2프로그램) Inno Setup 6 인스톨러
 ; - 한 설치 파일로 완전히 별개인 두 프로그램을 각각 설치한다:
 ;     ① AI-Character-Studio.exe  → %LOCALAPPDATA%\Programs\AI-Character-Studio\
 ;     ② AI-Agent-Runtime.exe     → %LOCALAPPDATA%\Programs\AI-Agent-Runtime\
@@ -9,7 +9,7 @@
 ; - 제거 시 사용자 프리셋 폴더 Presets\ 는 절대 삭제하지 않고 보존한다.
 
 #ifndef AppVersion
-  #define AppVersion "3.0.1"
+  #define AppVersion "3.0.2"
 #endif
 
 #ifndef StudioStageDir
@@ -68,6 +68,8 @@ Source: "{#RuntimeStageDir}\seed\aki\voice\voice.json"; DestDir: "{#PresetsRoot}
 Source: "{#RuntimeStageDir}\seed\aki\brain\brain.json"; DestDir: "{#PresetsRoot}\aki\brain"; Flags: onlyifdoesntexist uninsneveruninstall ignoreversion
 Source: "{#RuntimeStageDir}\seed\aki\brain\character.json"; DestDir: "{#PresetsRoot}\aki\brain"; Flags: onlyifdoesntexist uninsneveruninstall ignoreversion
 Source: "{#RuntimeStageDir}\seed\aki\memory\memory.json"; DestDir: "{#PresetsRoot}\aki\memory"; Flags: onlyifdoesntexist uninsneveruninstall ignoreversion
+; v3.0.2: 기존 aki 프리셋에 있어도 빠진 appearance 자산(파츠 PNG 41장·rigging.json·appearance.json 등)만 보충
+Source: "{#RuntimeStageDir}\seed\aki\appearance\*"; DestDir: "{#PresetsRoot}\aki\appearance"; Flags: onlyifdoesntexist uninsneveruninstall ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\AI-Character-Studio\AI-Character-Studio"; Filename: "{#StudioDir}\AI-Character-Studio.exe"; Comment: "모습·AI 제작용 툴 (도킹형 제작툴 + 그리기 워크벤치)"

@@ -447,7 +447,7 @@ class TestV301FrontendRenderQuickJS(unittest.TestCase):
         rt_html = (FE / "runtime.html").read_text(encoding="utf-8")
         payloads = {
             "/api/cards?probe_shared=true": {
-                "version": "3.0.1", "presets_dir": "/tmp/Presets", "resources": {}, "evaluation": {"level": "ok", "warnings": []},
+                "version": "3.0.2", "presets_dir": "/tmp/Presets", "resources": {}, "evaluation": {"level": "ok", "warnings": []},
                 "running": [], "shared_servers": {"ollama_url": "x", "gpt_sovits_url": "y"}, "wake_active": "",
                 "presets": [
                     {"id": "aki", "name": "아키 (Aki)", "status": "ok", "engine": {"renderer": "parts2d"}, "tags": ["기본"],
@@ -457,7 +457,7 @@ class TestV301FrontendRenderQuickJS(unittest.TestCase):
                      "thumbnail_url": "", "has_thumbnail": False, "estimated_ram_mb": 300, "wake_phrases": [], "version": "1"},
                 ],
             },
-            "/api/updater/status": {"ok": True, "state": "available", "auto_apply": False, "has_update": True, "suppressed": False, "message": "새 버전 v3.0.2을(를) 사용할 수 있습니다 (현재 v3.0.1)."},
+            "/api/updater/status": {"ok": True, "state": "available", "auto_apply": False, "has_update": True, "suppressed": False, "message": "새 버전 v3.0.3을(를) 사용할 수 있습니다 (현재 v3.0.2)."},
         }
 
         def http_fn(url, opts_json):
@@ -482,7 +482,7 @@ class TestV301FrontendRenderQuickJS(unittest.TestCase):
         # 수동 모드(auto_apply=false)에서는 업데이트 바 + 적용 버튼이 뜬다
         self.assertEqual(ctx.eval("__els.updateBar.style.display"), "flex")
         self.assertEqual(ctx.eval("__els.updateBarApplyBtn.style.display"), "inline-block")
-        self.assertIn("v3.0.2", ctx.eval("__els.updateBarText.textContent"))
+        self.assertIn("v3.0.3", ctx.eval("__els.updateBarText.textContent"))
 
     def test_studio_shell_repairs_legacy_aki_and_renders_list_without_thumbnail(self):
         from runtime import server
@@ -581,8 +581,8 @@ class TestV301FrontendRenderQuickJS(unittest.TestCase):
                 from runtime.auto_update import AutoUpdateManager
 
                 fresh = AutoUpdateManager()
-                fresh._set(state="available", ok=True, has_update=True, auto_apply=False, suppressed=False, latest_version="v3.0.2",
-                           message="새 버전 v3.0.2을(를) 사용할 수 있습니다 (현재 v3.0.1).")
+                fresh._set(state="available", ok=True, has_update=True, auto_apply=False, suppressed=False, latest_version="v3.0.3",
+                           message="새 버전 v3.0.3을(를) 사용할 수 있습니다 (현재 v3.0.2).")
                 base = "http://127.0.0.1:9"
                 with mock.patch.object(server, "auto_update", fresh):
                     ctx = self._ctx(base, studio_ids, _make_http_from_client(client, base))
@@ -593,7 +593,7 @@ class TestV301FrontendRenderQuickJS(unittest.TestCase):
                 self.assertEqual(json.loads(ctx.eval("JSON.stringify(__errors)")), [])
                 self.assertEqual(ctx.eval("__els.studioUpdateBar.style.display"), "flex")
                 self.assertEqual(ctx.eval("__els.studioUpdateApplyBtn.style.display"), "inline-block")
-                self.assertIn("v3.0.2", ctx.eval("__els.studioUpdateBarText.textContent"))
+                self.assertIn("v3.0.3", ctx.eval("__els.studioUpdateBarText.textContent"))
 
 
 if __name__ == "__main__":

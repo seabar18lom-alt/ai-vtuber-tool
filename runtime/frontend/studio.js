@@ -1,4 +1,4 @@
-/* AI-Character-Studio v3.0.1 — 도킹형 제작툴 프론트엔드 (외형·리그·지능·설정·그리기 워크벤치 연동) */
+/* AI-Character-Studio v3.0.2 — 도킹형 제작툴 프론트엔드 (외형·리그·지능·설정·그리기 워크벤치 연동) */
 (() => {
   "use strict";
 
@@ -948,7 +948,7 @@
   }
   function showAbout() {
     const s = state.session || {};
-    banner(`AI-Character-Studio v${s.version || "3.0.1"} · 프리셋 폴더: ${s.presets_dir || "-"} · 작업 사본: ${s.work_root || "-"}`, 10000);
+    banner(`AI-Character-Studio v${s.version || "3.0.2"} · 프리셋 폴더: ${s.presets_dir || "-"} · 작업 사본: ${s.work_root || "-"}`, 10000);
   }
   function fillPartsPath() {
     const wr = (state.session && state.session.work_root) || "";

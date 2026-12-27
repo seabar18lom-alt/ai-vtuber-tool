@@ -1,4 +1,4 @@
-"""AI-Character-Studio v3.0.1 전용 API 라우터 (`/api/studio/*`, `/preset-assets/*`, `/api/studio/paint/*`).
+"""AI-Character-Studio v3.0.2 전용 API 라우터 (`/api/studio/*`, `/preset-assets/*`, `/api/studio/paint/*`).
 
 - 공용 프리셋 저장소(`shared.preset_store`)의 작업 사본(`Presets/.studio-work/<id>`)을 편집한다.
 - `save` 는 스테이징 → 원자적 교체(`save_work_copy`)로 `Presets/<id>` 에 저장한다.
@@ -131,6 +131,16 @@ def _card_with_state(card: Dict[str, Any]) -> Dict[str, Any]:
         enriched["thumbnail_url"] = (
             f"/preset-assets/{pid}/{card.get('thumbnail')}" if card.get("has_thumbnail") else ""
         )
+        # v3.0.2: 복구 직후 세션 응답에도 파츠 경고·장수를 최신으로 실어 보낸다.
+        try:
+            parts = preset_store.inspect_preset_parts(pid, _presets_root())
+            enriched["parts_status"] = {
+                "has_cut_pack": bool(parts.get("has_cut_pack")),
+                "total_pngs": int(parts.get("total_pngs") or 0),
+                "warning": str(parts.get("warning") or ""),
+            }
+        except Exception:
+            pass
     else:
         enriched["opened"] = False
         enriched["dirty"] = False
@@ -159,12 +169,50 @@ def _pack_for_studio(preset_id: str) -> Dict[str, Any]:
     return sanitize_pack_for_client(pack)
 
 
+def _sync_work_copy_after_repair(pid: str) -> bool:
+    """v3.0.2 — 저장본에 appearance 자산이 복구됐는데 기존 작업 사본이 비어 있으면 작업 사본을 최신화한다.
+
+    - 저장하지 않은 변경이 없는 작업 사본은 복구된 저장본에서 다시 연다.
+    - 저장하지 않은 변경이 있는 작업 사본은 편집을 보존한 채 빠진 appearance 파일만 보충한다.
+    """
+    root = _presets_root()
+    wr = _work_root()
+    if not preset_store.work_copy_exists(pid) or not (root / pid / "preset.json").is_file():
+        return False
+    try:
+        saved_parts = preset_store.inspect_preset_parts(pid, root)
+        work_parts = preset_store.inspect_preset_parts(pid, wr)
+    except Exception:
+        return False
+    if saved_parts.get("total_pngs", 0) <= work_parts.get("total_pngs", 0) and not (
+        saved_parts.get("has_cut_pack") and not work_parts.get("has_cut_pack")
+    ):
+        return False
+    try:
+        if not preset_store.is_work_dirty(pid):
+            preset_store.open_work_copy(pid, reload=True)
+            logger.info(
+                "복구된 저장본에서 작업 사본을 다시 열었습니다 preset=%s pngs=%s→%s",
+                pid, work_parts.get("total_pngs", 0), saved_parts.get("total_pngs", 0),
+            )
+            return True
+        stats = preset_store.copy_missing_appearance_files(root / pid, wr / pid)
+        if stats.get("total"):
+            logger.info("미저장 작업 사본에 빠진 appearance %s개를 보충했습니다 preset=%s", stats["total"], pid)
+            return True
+    except Exception as exc:
+        logger.warning("작업 사본 appearance 동기화 실패 preset=%s: %s", pid, exc)
+    return False
+
+
 def _bundle(preset_id: str) -> Dict[str, Any]:
     pid = preset_store.validate_preset_id(preset_id)
     ensure_studio_env()
     wr = _work_root()
     if not preset_store.work_copy_exists(pid):
         preset_store.open_work_copy(pid)
+    else:
+        _sync_work_copy_after_repair(pid)
     loaded = preset_store.load_preset(pid, wr)
     work_dir = wr / pid
     pack = _pack_for_studio(pid)
@@ -256,6 +304,12 @@ async def api_studio_bundle(preset_id: str):
     ensure_studio_env()
     try:
         pid = preset_store.validate_preset_id(preset_id)
+        root = _presets_root()
+        if (root / pid / "preset.json").is_file():
+            try:
+                preset_store.repair_preset_folder(pid, root)
+            except Exception as exc:
+                logger.warning("프리셋 자동 복구 실패 preset=%s: %s", pid, exc)
         if not preset_store.work_copy_exists(pid):
             preset_store.open_work_copy(pid)
         with _STATE_LOCK:

@@ -340,13 +340,14 @@ class TestV301AutoUpdateFlows(unittest.TestCase):
 
     def test_applied_notice_shown_once_after_restart(self):
         from runtime import updater as updater_mod
+        from runtime.paths import APP_VERSION
 
         with tempfile.TemporaryDirectory() as td:
             app_dir = Path(td)
             _write_app_config(app_dir, enabled=True, manifest_url=MANIFEST, auto_apply=True)
-            (app_dir / ".update_state.json").write_text(json.dumps({"applied_version": "3.0.1"}), encoding="utf-8")
+            (app_dir / ".update_state.json").write_text(json.dumps({"applied_version": APP_VERSION}), encoding="utf-8")
             mgr = self._manager(app_dir)
-            with mock.patch.object(updater_mod, "check_for_update", return_value=_info(cur="3.0.1", latest="v3.0.1", has_update=False)):
+            with mock.patch.object(updater_mod, "check_for_update", return_value=_info(cur=APP_VERSION, latest=f"v{APP_VERSION}", has_update=False)):
                 mgr.start_startup_check()
                 self.assertTrue(mgr.wait(5.0))
             st = mgr.status()

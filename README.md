@@ -1,16 +1,16 @@
-# AI 버튜버 제작 툴 v3.0.1 — AI-Character-Studio + AI-Agent-Runtime (2분리 구조)
+# AI 버튜버 제작 툴 v3.0.2 — AI-Character-Studio + AI-Agent-Runtime (2분리 구조)
 
 **만드는 프로그램(제작툴)** 과 **실행하는 프로그램(실행기)** 이 완전히 분리된 두 개의 Windows 프로그램입니다.
 v2.4.0 의 기능(아키 실제 파츠 41장·자동 파츠 분할/AI 시트/ZIP 매핑·Live2D 리깅 브리지·설치 마법사·자동 업데이트·무콘솔 로깅)을
 모두 이어받았습니다.
 
 ## 설치 (Windows 11)
-- **`AI-VTuber-Tool-Setup-v3.0.1.exe`** (통합 설치): 두 프로그램과 기본 프리셋 `aki` 를 한 번에 설치합니다.
+- **`AI-VTuber-Tool-Setup-v3.0.2.exe`** (통합 설치): 두 프로그램과 기본 프리셋 `aki` 를 한 번에 설치합니다.
   - `%LOCALAPPDATA%\Programs\AI-Character-Studio\AI-Character-Studio.exe` — 모습·AI 제작용 툴
   - `%LOCALAPPDATA%\Programs\AI-Agent-Runtime\AI-Agent-Runtime.exe` — 만든 프리셋을 불러와 실행하는 초경량 실행기
   - 시작 메뉴/바탕화면 바로가기 2개 · 관리자 권한 불필요 · 제거해도 `Presets\` 와 `Runtime\workers\` 기억은 보존
-- **`AI-Agent-Runtime-Setup-v3.0.1.exe`**: 실행기만 필요한 사람에게 주는 초경량 단독 설치 파일.
-- 포터블 ZIP 2종(`AI-Character-Studio-Portable-v3.0.1.zip`, `AI-Agent-Runtime-Portable-v3.0.1.zip`)과 `.sha256` 도 같은 Release 에 있습니다.
+- **`AI-Agent-Runtime-Setup-v3.0.2.exe`**: 실행기만 필요한 사람에게 주는 초경량 단독 설치 파일.
+- 포터블 ZIP 2종(`AI-Character-Studio-Portable-v3.0.2.zip`, `AI-Agent-Runtime-Portable-v3.0.2.zip`)과 `.sha256` 도 같은 Release 에 있습니다.
 
 ## 사용 흐름
 1. **AI-Character-Studio** 를 엽니다 → 기본 프리셋 `아키(Aki)` 가 열립니다(첫 실행 시 내장 파츠 41장으로 자동 시드).
@@ -36,6 +36,7 @@ v2.4.0 의 기능(아키 실제 파츠 41장·자동 파츠 분할/AI 시트/ZIP
 - 손상 JSON·스키마 불일치·절대경로·`..` 경로·실행 필드가 있는 프리셋은 카드에 "손상됨"으로 표시하고 실행을 막습니다.
 - v3.0.1: 구버전 프리셋에서 빠진 `voice/voice.json`·`brain/brain.json`·`brain/character.json`·`memory/memory.json` 은 손상으로 보지 않습니다. 실행기는 읽기 전용 폴백으로 열고, Studio(세션·열기·시드)와 설치 프로그램은 빠진 파일만 시드 템플릿으로 보충합니다(사용자 파일은 덮지 않음).
 - v3.0.1: 프리셋 카드/목록의 썸네일 그림은 표시하지 않습니다(파일과 API `thumbnail_url` 은 보존).
+- v3.0.2: 구버전에서 올라온 `Presets\aki` 에 없는 `appearance/` 자산(파츠 PNG 41장·`rigging.json`·`appearance.json`·`README_PARTS.md`)을 Studio(세션·열기·시드)와 설치 프로그램이 빠진 파일만 시드에서 보충합니다(사용자 파츠·설정은 덮지 않음, 멱등). Studio 는 복구 직후 이미 열려 있던 빈 작업 사본(`.studio-work/aki`)도 최신화해 "파츠 PNG 0장" 대체 그림이 뜨지 않습니다. Runtime 은 읽기 전용 계약 그대로 아무것도 쓰지 않습니다.
 
 ## 개발·실행 (소스에서)
 ```bat
@@ -51,6 +52,6 @@ install.bat
 - Windows 빌드: `.github/workflows/build-windows-exe.yml` (태그 `v*` 푸시 시 빌드·검증·Release 발행)
 
 ## 문서
-- `CHANGELOG_v3.0.1.md` — 변경 상세(v3.0.1) · `CHANGELOG_v3.0.0.md` — v3.0.0 변경 상세 · `TEST_CHECKLIST_5MIN.md` — 5분 체크리스트
+- `CHANGELOG_v3.0.2.md` — 변경 상세(v3.0.2) · `CHANGELOG_v3.0.1.md` — v3.0.1 변경 상세 · `CHANGELOG_v3.0.0.md` — v3.0.0 변경 상세 · `TEST_CHECKLIST_5MIN.md` — 5분 체크리스트
 - `THIRD_PARTY_NOTICES.md` — 오픈소스 고지(Live2D Cubism Core 미번들 명시) · `CREDITS.md`
 - 로그: 제작툴 `logs/studio_YYYYMMDD.log`, 실행기 `logs/runtime_YYYYMMDD.log`, 워커 `Runtime/workers/<id>/logs/worker_*.log`

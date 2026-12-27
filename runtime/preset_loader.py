@@ -1,4 +1,4 @@
-"""Runtime(AI-Agent-Runtime.exe) 전용 읽기 전용 프리셋 로더 (v3.0.1).
+"""Runtime(AI-Agent-Runtime.exe) 전용 읽기 전용 프리셋 로더 (v3.0.2).
 
 모든 실제 계약은 `shared.preset_store` 에 있고, 이 모듈은 Runtime 쪽에서 쓰는 얇은 진입점이다.
 - 프리셋 폴더에는 절대 쓰지 않는다(상태·기억·로그는 Runtime/workers/<id>/).
