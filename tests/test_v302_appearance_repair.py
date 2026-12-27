@@ -246,6 +246,92 @@ class TestV302AppearanceRepair(unittest.TestCase):
                     self.assertEqual(body["preset"]["name"], "사용자 미저장 이름")
                     self.assertTrue(body["dirty"])
 
+    # (e-3) settings.json 의 presets_dir 를 커스텀 폴더(예: Programs\AI-VTuber-Tool\agent-presets)로 바꾼 사용자
+    def test_repair_uses_custom_presets_dir_from_settings_json(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            data_root = tmp / "data"
+            custom_presets = tmp / "Programs" / "AI-VTuber-Tool" / "agent-presets"
+            preset_store.save_settings({"presets_dir": str(custom_presets)}, data_root=data_root)
+            res = preset_store.seed_default_preset(custom_presets)
+            self.assertTrue(res.get("seeded"))
+            aki = _remove_appearance(custom_presets)
+            self.assertFalse((data_root / "Presets").exists())
+            env = {"AI_VTUBER_DATA_DIR": str(data_root), "AI_VTUBER_PRESETS_DIR": "", "AI_VTUBER_SEED_DIR": ""}
+            with mock.patch.dict(os.environ, env):
+                self.assertEqual(preset_store.resolve_presets_dir().resolve(), custom_presets.resolve())
+                # presets_dir 인자 없이도 settings.json 의 커스텀 폴더를 기준으로 복구해야 한다
+                rep = preset_store.repair_preset_folder("aki")
+                self.assertTrue(rep["ok"])
+                self.assertIn("appearance:41", rep["repaired"])
+                self.assertEqual(len(list((aki / "appearance" / "parts").rglob("*.png"))), 41)
+                self.assertTrue((aki / "appearance" / "rigging.json").is_file())
+                parts = preset_store.inspect_preset_parts("aki")
+                self.assertEqual(parts["total_pngs"], 41)
+                self.assertTrue(parts["has_cut_pack"])
+                self.assertEqual(parts["warning"], "")
+                self.assertFalse((data_root / "Presets" / "aki").exists(), "기본 경로에 새 프리셋을 만들지 않는다")
+
+                rep2 = preset_store.repair_preset_folder("aki")
+                self.assertEqual(rep2["repaired"], [])
+                self.assertFalse(rep2["changed"])
+
+    # (e-4) 커스텀 presets_dir(settings.json) 에서도 Studio 세션/열기가 실제로 repair 를 호출하고 복구한다
+    def test_studio_session_and_open_repair_custom_presets_dir_from_settings(self):
+        from runtime import server
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            data_root = tmp / "data"
+            custom_presets = tmp / "Programs" / "AI-VTuber-Tool" / "agent-presets"
+            preset_store.save_settings({"presets_dir": str(custom_presets)}, data_root=data_root)
+            self.assertTrue(preset_store.seed_default_preset(custom_presets).get("seeded"))
+            _remove_appearance(custom_presets)
+            env = {
+                "AI_VTUBER_DATA_DIR": str(data_root),
+                "AI_VTUBER_PRESETS_DIR": "",
+                "AI_VTUBER_PACKS_ROOT": "",
+                "AI_VTUBER_SEED_DIR": "",
+                "VTUBER_UI": "studio",
+                "AI_VTUBER_PRODUCT": "studio",
+            }
+            with mock.patch.dict(os.environ, env):
+                # v3.0.1 에서 커스텀 폴더의 빈 appearance 로 열어 둔 작업 사본이 남아 있는 상황
+                preset_store.open_work_copy("aki", custom_presets)
+                self.assertEqual(
+                    preset_store.inspect_preset_parts("aki", custom_presets / ".studio-work")["total_pngs"], 0
+                )
+                from studio import studio_api as _studio_api
+                with mock.patch.dict(_studio_api._ACTIVE_PRESET, {"id": ""}):
+                    client = TestClient(server.app)
+                    sess = client.get("/api/studio/session").json()
+                    self.assertEqual(Path(sess["presets_dir"]).resolve(), custom_presets.resolve())
+                    self.assertEqual(sess["presets_dir_source"], "settings")
+                    card = {c["id"]: c for c in sess["presets"]}["aki"]
+                    self.assertEqual(card["status"], "ok")
+                    self.assertEqual(card["missing_files"], [])
+                    self.assertEqual(card["parts_status"]["total_pngs"], 41)
+                    self.assertTrue(card["parts_status"]["has_cut_pack"])
+                    self.assertEqual(card["parts_status"]["warning"], "")
+                    self.assertTrue((custom_presets / "aki" / "appearance" / "rigging.json").is_file())
+                    self.assertEqual(
+                        len(list((custom_presets / "aki" / "appearance" / "parts").rglob("*.png"))), 41
+                    )
+                    self.assertFalse((data_root / "Presets" / "aki").exists())
+
+                    r = client.post("/api/studio/presets/open", json={"preset_id": "aki"})
+                    self.assertEqual(r.status_code, 200, r.text)
+                    body = r.json()
+                    self.assertTrue(body["ok"])
+                    ps = body["parts_status"]
+                    self.assertEqual(ps["total_pngs"], 41)
+                    self.assertTrue(ps["has_cut_pack"])
+                    self.assertEqual(ps["warning"], "")
+                    self.assertEqual(
+                        preset_store.inspect_preset_parts("aki", custom_presets / ".studio-work")["total_pngs"],
+                        41,
+                    )
+
     def test_installers_ship_missing_aki_appearance_without_overwrite(self):
         for name in ("setup_suite.iss", "setup_runtime.iss"):
             text = (ROOT_DIR / "installer" / name).read_text(encoding="utf-8-sig")
@@ -261,6 +347,11 @@ class TestV302AppearanceRepair(unittest.TestCase):
             self.assertNotIn("Check: IsAkiPresetMissing", line, f"{name}: appearance 보충은 기존 aki 에도 항상 적용")
             self.assertIn('Source: "{#RuntimeStageDir}\\seed\\aki\\*"', text)
             self.assertIn("Check: IsAkiPresetMissing", text)
+            # 커스텀 presets_dir(settings.json)에도 빠진 시드 파일만 보충하는 [Code] 경로
+            for token in ("settings.json", "ReadCustomPresetsDir", "CopyMissingTree", "BackfillCustomPresetsDir();"):
+                self.assertIn(token, text, f"{name}: 커스텀 presets_dir 보충 코드 {token} 누락")
+            self.assertIn("if not FileExists(DstPath) then", text)
+            self.assertIn("FileCopy(SrcPath, DstPath, False)", text)
 
 
 if __name__ == "__main__":

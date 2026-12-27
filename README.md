@@ -37,6 +37,7 @@ v2.4.0 의 기능(아키 실제 파츠 41장·자동 파츠 분할/AI 시트/ZIP
 - v3.0.1: 구버전 프리셋에서 빠진 `voice/voice.json`·`brain/brain.json`·`brain/character.json`·`memory/memory.json` 은 손상으로 보지 않습니다. 실행기는 읽기 전용 폴백으로 열고, Studio(세션·열기·시드)와 설치 프로그램은 빠진 파일만 시드 템플릿으로 보충합니다(사용자 파일은 덮지 않음).
 - v3.0.1: 프리셋 카드/목록의 썸네일 그림은 표시하지 않습니다(파일과 API `thumbnail_url` 은 보존).
 - v3.0.2: 구버전에서 올라온 `Presets\aki` 에 없는 `appearance/` 자산(파츠 PNG 41장·`rigging.json`·`appearance.json`·`README_PARTS.md`)을 Studio(세션·열기·시드)와 설치 프로그램이 빠진 파일만 시드에서 보충합니다(사용자 파츠·설정은 덮지 않음, 멱등). Studio 는 복구 직후 이미 열려 있던 빈 작업 사본(`.studio-work/aki`)도 최신화해 "파츠 PNG 0장" 대체 그림이 뜨지 않습니다. Runtime 은 읽기 전용 계약 그대로 아무것도 쓰지 않습니다.
+- v3.0.2: `settings.json` 의 `presets_dir` 를 기본값이 아닌 커스텀 폴더(예: `%LOCALAPPDATA%\Programs\AI-VTuber-Tool\agent-presets`)로 바꿔 둔 사용자도 Studio 를 열기만 하면 그 폴더의 `aki\appearance` 가 자동 복구됩니다. 설치 프로그램도 `settings.json` 의 `presets_dir` 를 읽어 그 폴더에 빠진 시드 파일만 보충합니다.
 
 ## 개발·실행 (소스에서)
 ```bat

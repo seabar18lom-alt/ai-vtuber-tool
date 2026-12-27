@@ -2,6 +2,7 @@
 ; - AI-Agent-Runtime.exe 하나만 설치: %LOCALAPPDATA%\Programs\AI-Agent-Runtime\
 ; - 제작툴(AI-Character-Studio)에서 저장한 프리셋 폴더를 읽기 전용으로 열어 카드로 실행한다.
 ; - 기본 프리셋 aki(실제 파츠 41장)를 Presets\aki 에 안전 시드(already exists → never overwrite).
+; - v3.0.2: settings.json 에 커스텀 presets_dir 가 있으면 그 폴더의 aki 에도 빠진 시드 파일만 보충.
 ; - 제거 시 Presets\ 와 Runtime\workers\ 기억은 보존한다.
 
 #ifndef AppVersion
@@ -77,6 +78,112 @@ begin
   Result := not FileExists(ExpandConstant('{#PresetsRoot}\aki\preset.json'));
 end;
 
+// v3.0.2: settings.json 의 커스텀 presets_dir(예: Programs\AI-VTuber-Tool\agent-presets)에도
+// 시드의 빠진 파일만 보충한다(사용자 파일·설정 덮지 않음). JSON 파싱은 presets_dir 문자열 추출만 한다.
+function IsJsonWs(C: Char): Boolean;
+begin
+  Result := (C = ' ') or (C = #9) or (C = #13) or (C = #10);
+end;
+
+function UnescapeJsonPath(const S: String): String;
+var
+  I: Integer;
+  C: Char;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    C := S[I];
+    if (C = '\') and (I < Length(S)) then
+    begin
+      Inc(I);
+      C := S[I];
+      if C = 'n' then Result := Result + #10
+      else if C = 'r' then Result := Result + #13
+      else if C = 't' then Result := Result + #9
+      else Result := Result + C;
+    end
+    else
+      Result := Result + C;
+    Inc(I);
+  end;
+end;
+
+function ReadCustomPresetsDir(): String;
+var
+  SettingsPath, Text, Key: String;
+  P, Q: Integer;
+begin
+  Result := '';
+  SettingsPath := ExpandConstant('{localappdata}\AI-VTuber-Tool\settings.json');
+  if not FileExists(SettingsPath) then Exit;
+  if not LoadStringFromFile(SettingsPath, Text) then Exit;
+  Key := '"presets_dir"';
+  P := Pos(Key, Text);
+  if P <= 0 then Exit;
+  P := P + Length(Key);
+  while (P <= Length(Text)) and IsJsonWs(Text[P]) do Inc(P);
+  if (P > Length(Text)) or (Text[P] <> ':') then Exit;
+  Inc(P);
+  while (P <= Length(Text)) and IsJsonWs(Text[P]) do Inc(P);
+  if (P > Length(Text)) or (Text[P] <> '"') then Exit;
+  Inc(P);
+  Q := P;
+  while Q <= Length(Text) do
+  begin
+    if Text[Q] = '"' then Break;
+    if (Text[Q] = '\') and (Q < Length(Text)) then Inc(Q);
+    Inc(Q);
+  end;
+  if (Q > Length(Text)) or (Text[Q] <> '"') then Exit;
+  Result := Trim(UnescapeJsonPath(Copy(Text, P, Q - P)));
+end;
+
+procedure CopyMissingTree(const SrcDir, DstDir: String);
+var
+  FindRec: TFindRec;
+  SrcPath, DstPath: String;
+begin
+  if not DirExists(SrcDir) then Exit;
+  if not ForceDirectories(DstDir) then Exit;
+  if FindFirst(AddBackslash(SrcDir) + '*', FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+        begin
+          SrcPath := AddBackslash(SrcDir) + FindRec.Name;
+          DstPath := AddBackslash(DstDir) + FindRec.Name;
+          if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+          begin
+            if FindRec.Name <> '_preview' then
+              CopyMissingTree(SrcPath, DstPath);
+          end
+          else if not FileExists(DstPath) then
+            FileCopy(SrcPath, DstPath, False);
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+procedure BackfillCustomPresetsDir();
+var
+  CustomDir, SeedAki, DefaultRoot: String;
+begin
+  CustomDir := ReadCustomPresetsDir();
+  if CustomDir = '' then Exit;
+  CustomDir := RemoveBackslashUnlessRoot(CustomDir);
+  DefaultRoot := ExpandConstant('{#PresetsRoot}');
+  if Lowercase(CustomDir) = Lowercase(DefaultRoot) then Exit;
+  SeedAki := ExpandConstant('{app}\seed\aki');
+  if not DirExists(SeedAki) then Exit;
+  CopyMissingTree(SeedAki, AddBackslash(CustomDir) + 'aki');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   JsonContent: String;
@@ -84,6 +191,7 @@ begin
   if CurStep = ssPostInstall then
   begin
     ForceDirectories(ExpandConstant('{#PresetsRoot}'));
+    BackfillCustomPresetsDir();
     JsonContent :=
       '{' + #13#10 +
       '  "version": "{#AppVersion}",' + #13#10 +

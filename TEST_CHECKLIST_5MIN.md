@@ -4,13 +4,14 @@
 - **기준 PC**: Windows 11 / RTX 3060 12GB / RAM 32GB / Python 3.11.9
 
 ## 1. 자동 검증 완료 항목 (Linux Python 3.12 · unittest + smoke)
-- [x] `python -m unittest discover -s tests -v` 전체 통과 (기존 110개 + v3.0.2 신규 `test_v302_appearance_repair.py` 7개 = 117개)
+- [x] `python -m unittest discover -s tests -v` 전체 통과 (기존 110개 + v3.0.2 신규 `test_v302_appearance_repair.py` 9개 = 119개)
 - [x] `python tests/test_smoke.py` 통과
 - [x] **appearance 자동 복구**: appearance 없는 구버전 `aki`(voice/brain/memory 만 있음) → 파츠 PNG 41장·`rigging.json` 복구 · `inspect_preset_parts` `total_pngs==41`·`has_cut_pack=True`·`warning==""` · `manifest["files"]` 해시 갱신 · `verify_files=True` 통과
 - [x] **사용자 파일 보존·멱등**: 수정한 파츠 1장·`rigging.json`·`appearance.json` 은 덮지 않고 빠진 40장만 복구 · 2회 실행 시 `repaired==[]`·`changed=False`
 - [x] **Runtime 읽기 전용**: `allow_write=False` 면 파일·매니페스트·백업 아무것도 쓰지 않고 읽기 전용 폴백으로 정상 열림 · 시드 없음·쓰기 불가(등록 지점이 일반 파일)에서도 예외 없이 `ok=True`
 - [x] **Studio 세션/열기 갱신**: 세션에서 저장본 복구 후 빈 작업 사본(`.studio-work/aki`)이 복구된 저장본으로 다시 열려 `parts_status` 41장·`has_cut_pack=True`·`warning==""` · 미저장 변경이 있는 작업 사본은 편집 보존 + 빠진 파츠만 보충
-- [x] **설치 스크립트**: 통합·Runtime 단독 모두 `seed\aki\appearance\*` → `Presets\aki\appearance` 보충 항목(`onlyifdoesntexist uninsneveruninstall ignoreversion recursesubdirs createallsubdirs`), 기존 전체 시드의 `Check: IsAkiPresetMissing` 유지
+- [x] **설치 스크립트**: 통합·Runtime 단독 모두 `seed\aki\appearance\*` → `Presets\aki\appearance` 보충 항목(`onlyifdoesntexist uninsneveruninstall ignoreversion recursesubdirs createallsubdirs`), 기존 전체 시드의 `Check: IsAkiPresetMissing` 유지 · `settings.json` 커스텀 `presets_dir` [Code] `BackfillCustomPresetsDir`(빠진 파일만 `FileCopy`) 포함
+- [x] **커스텀 presets_dir**: `settings.json` 의 `presets_dir` 가 `Programs\AI-VTuber-Tool\agent-presets` 같은 사용자 지정 폴더여도 `repair_preset_folder("aki")`·Studio 세션·열기가 그 폴더의 `aki\appearance` 를 복구하며 기본 `Presets\aki` 는 건드리지 않음
 - [x] **회귀**: v3.0.1 자동 업데이트·설정 마이그레이션·구버전 voice/brain/memory 복구·썸네일 제거·자동 파츠 상태줄·UI 계약 전원 유지
 - [x] GitHub Actions Windows CI: 두 EXE 빌드 → 포터블 ZIP 2종(ZIP 내부 `seed/aki/appearance/parts` 41 PNG 확인) → 설치 파일 2종 → 자산 4중 검증(Release API digest = CI 해시 = `.sha256` = 로컬 다운로드 해시) → Release 자산 업로드
 
@@ -30,4 +31,4 @@
 2. 기존 사용자 파츠·리깅·appearance 설정은 절대 덮지 않고, 2회 실행해도 결과가 같으며(멱등), Runtime 은 읽기 전용으로 아무것도 쓰지 않는다.
 3. Studio 는 세션·열기에서 저장본을 복구한 뒤, 이전 버전에서 남은 빈 작업 사본(`.studio-work/aki`)도 복구된 저장본으로 다시 열어 파츠 41장·정상 렌더 상태로 갱신한다(미저장 편집이 있으면 편집 보존 + 빠진 파일만 보충).
 4. 설치 프로그램 2종도 기존 `Presets\aki` 에 `seed\aki\appearance\*` 중 빠진 파일만 `onlyifdoesntexist` 로 추가한다.
-5. v3.0.1 의 자동 업데이트·참조 파일 복구·UI 정리 기능은 그대로이며, 기존 110개 + 신규 7개 테스트와 CI 4중 검증을 모두 통과했다.
+5. v3.0.1 의 자동 업데이트·참조 파일 복구·UI 정리 기능은 그대로이며, 기존 110개 + 신규 9개 테스트와 CI 4중 검증을 모두 통과했다. `settings.json` 의 `presets_dir` 를 커스텀 폴더(`Programs\AI-VTuber-Tool\agent-presets` 등)로 바꿔 둔 사용자도 v3.0.2 설치 후 Studio 를 열기만 하면 그 폴더의 `aki\appearance` 가 자동 복구된다.

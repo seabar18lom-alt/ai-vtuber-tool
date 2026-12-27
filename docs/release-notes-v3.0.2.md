@@ -13,6 +13,7 @@
    - 세션 카드와 열기 응답의 파츠 경고·목록(`parts_status`)이 복구 직후 상태(41장·`has_cut_pack=True`·경고 없음)로 갱신되어 상단의 "파츠 PNG가 없습니다 (PNG 0장)" 경고가 사라지고 정상 파츠 아키가 렌더됩니다.
 3. **설치 프로그램 2종에도 appearance 보충 추가**
    - 통합 설치(`AI-VTuber-Tool-Setup-v3.0.2.exe`)와 Runtime 단독 설치(`AI-Agent-Runtime-Setup-v3.0.2.exe`) 모두 기존 `Presets\aki` 폴더가 있어도 빠진 `seed\aki\appearance\*` 파일만 `onlyifdoesntexist` 로 보충합니다. 사용자 수정 파일은 덮지 않으며 제거 시 `Presets\` 는 보존됩니다.
+   - **커스텀 `presets_dir` 사용자**: `settings.json` 의 `presets_dir` 가 기본 `%LOCALAPPDATA%\AI-VTuber-Tool\Presets` 가 아니라 `%LOCALAPPDATA%\Programs\AI-VTuber-Tool\agent-presets` 처럼 바꿔 둔 폴더여도, Studio 를 열기만 하면 그 폴더의 `aki\appearance` 가 자동 복구됩니다. 설치 프로그램도 `settings.json` 의 `presets_dir` 를 읽어 그 폴더의 `aki` 에 설치된 시드 중 빠진 파일만 복사해 보충합니다.
 4. **나머지는 v3.0.1 과 동일**
    - 실행 시 자동 업데이트(Studio·Runtime), 구버전 참조 파일 자동 복구, Studio 자동 파츠 상태줄 수정, 프리셋 카드/목록 썸네일 그림 제거, 2분리(Studio + Runtime) 구조와 그리기 워크벤치·PSD 감시·Live2D 파이프라인을 그대로 유지합니다.
 
