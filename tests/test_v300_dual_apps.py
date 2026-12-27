@@ -297,6 +297,9 @@ class TestV300PresetStore(unittest.TestCase):
             (presets / "badver" / "preset.json").write_text(json.dumps({"schema_version": 99, "id": "badver", "name": "x", "engine": {"renderer": "parts2d"}}), encoding="utf-8")
             (presets / "missingfile").mkdir()
             (presets / "missingfile" / "preset.json").write_text(json.dumps({"schema_version": 1, "id": "missingfile", "name": "x", "engine": {"renderer": "parts2d", "params": "appearance/appearance.json"}, "voice": "voice/voice.json"}), encoding="utf-8")
+            # v3.0.1: 참조 파일 누락은 손상이 아니라 폴백/복구 대상 — 경로 이탈은 계속 손상으로 차단
+            (presets / "evilref").mkdir()
+            (presets / "evilref" / "preset.json").write_text(json.dumps({"schema_version": 1, "id": "evilref", "name": "x", "engine": {"renderer": "parts2d"}, "voice": "../evil.json"}), encoding="utf-8")
             (presets / "escape").mkdir()
             (presets / "escape" / "preset.json").write_text(json.dumps({"schema_version": 1, "id": "escape", "name": "x", "engine": {"renderer": "parts2d", "params": "../evil.json"}}), encoding="utf-8")
             (presets / "abs").mkdir()
@@ -310,13 +313,16 @@ class TestV300PresetStore(unittest.TestCase):
             self.assertEqual(cards["broken"]["status"], "corrupt")
             self.assertEqual(cards["broken"]["error_code"], "CORRUPT_JSON")
             self.assertEqual(cards["badver"]["error_code"], "SCHEMA_VERSION_MISMATCH")
-            self.assertEqual(cards["missingfile"]["error_code"], "MISSING_FILE")
+            # v3.0.1: 빠진 voice 참조는 더 이상 MISSING_FILE 손상이 아니다(템플릿 폴백으로 열림)
+            self.assertEqual(cards["missingfile"]["status"], "ok")
+            self.assertIn("voice", cards["missingfile"]["missing_files"])
+            self.assertEqual(cards["evilref"]["error_code"], "INVALID_PATH")
             self.assertEqual(cards["escape"]["error_code"], "INVALID_PATH")
             self.assertEqual(cards["abs"]["error_code"], "INVALID_PATH")
             self.assertEqual(cards["scripted"]["error_code"], "FORBIDDEN_FIELD")
             self.assertNotIn(".staging-hidden", cards)  # 점 폴더는 카드에 뜨지 않음
 
-            for pid, code in (("broken", "CORRUPT_JSON"), ("escape", "INVALID_PATH"), ("abs", "INVALID_PATH"), ("scripted", "FORBIDDEN_FIELD")):
+            for pid, code in (("broken", "CORRUPT_JSON"), ("evilref", "INVALID_PATH"), ("escape", "INVALID_PATH"), ("abs", "INVALID_PATH"), ("scripted", "FORBIDDEN_FIELD")):
                 with self.assertRaises(PresetError) as ctx:
                     preset_store.load_preset(pid, presets)
                 self.assertEqual(ctx.exception.code, code, pid)
@@ -762,7 +768,7 @@ class TestV300StudioApi(unittest.TestCase):
 
                 sess = client.get("/api/studio/session").json()
                 self.assertTrue(sess["ok"])
-                self.assertEqual(sess["version"], "3.0.0")
+                self.assertEqual(sess["version"], "3.0.1")
                 self.assertEqual(sess["product"], "studio")
                 self.assertEqual(Path(sess["presets_dir"]), presets.resolve())
                 self.assertIn("krita", sess["editors"])
@@ -1285,11 +1291,12 @@ class TestV300EntryPointsAndPackaging(unittest.TestCase):
 
     def test_docs_and_notices_present(self):
         self.assertTrue((ROOT_DIR / "CHANGELOG_v3.0.0.md").is_file())
+        self.assertTrue((ROOT_DIR / "CHANGELOG_v3.0.1.md").is_file())
         notices = (ROOT_DIR / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
         self.assertIn("Live2D Cubism Core", notices)
         self.assertIn("포함·배포하지 않는다", notices)
         checklist = (ROOT_DIR / "TEST_CHECKLIST_5MIN.md").read_text(encoding="utf-8")
-        self.assertIn("v3.0.0", checklist)
+        self.assertIn("v3.0.1", checklist)
         self.assertIn("AI-Character-Studio", checklist)
         self.assertIn("AI-Agent-Runtime", checklist)
         readme = (ROOT_DIR / "README.md").read_text(encoding="utf-8")

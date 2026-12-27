@@ -498,7 +498,7 @@ class TestV240FrontendUxFixes(unittest.TestCase):
         html = (ROOT_DIR / "runtime" / "frontend" / "index.html").read_text(encoding="utf-8")
         for el_id in ("autoPartsCard", "autoPartsSheetFile", "autoPartsSplitBtn", "autoPartsGenerateBtn", "autoPartsImportBtn", "autoPartsApiStatus"):
             self.assertIn(f'id="{el_id}"', html)
-        self.assertIn("v3.0.0", html)
+        self.assertIn("v3.0.1", html)
         for fn in ("/api/parts/auto/split", "/api/parts/auto/import", "/api/parts/auto/generate", "/api/parts/auto/upload", "/api/parts/auto/info"):
             self.assertIn(fn, app_js)
 

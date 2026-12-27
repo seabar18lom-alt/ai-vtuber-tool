@@ -1,4 +1,4 @@
-"""AI-Agent-Runtime.exe v3.0.0 — 초경량 실행기 진입점 (매니저 창 + 프리셋별 워커 프로세스).
+"""AI-Agent-Runtime.exe v3.0.1 — 초경량 실행기 진입점 (매니저 창 + 프리셋별 워커 프로세스).
 
 - 매니저: 프리셋 카드 목록 · 선택 전환 실행 · 다중 동시 실행(자원 검사·확인) · 호출어 1개 정책.
 - 워커: `--worker <preset_id> --port <18100~> --worker-dir <Runtime/workers/<id>>` 로 뜨는 독립 프로세스.
@@ -167,7 +167,7 @@ class _RuntimeWindowBridge:
 def _run_manager(args: argparse.Namespace) -> int:
     import uvicorn
 
-    from runtime.runtime_server import create_manager_app
+    from runtime.runtime_server import create_manager_app, set_shutdown_callback
     from runtime.worker_manager import DEFAULT_MANAGER_PORT, WorkerManager
 
     log_path = setup_file_logging("runtime", base_dir=APP_DIR)
@@ -247,6 +247,9 @@ def _run_manager(args: argparse.Namespace) -> int:
                 except Exception:
                     pass
 
+    # v3.0.1: 시작 자동 업데이트가 exe 교체를 위해 앱을 종료할 때 워커까지 정리한 뒤 종료하도록 연결
+    set_shutdown_callback(_graceful_shutdown)
+
     try:
         if args.no_browser:
             while srv_thread.is_alive() and not server.should_exit:
@@ -276,6 +279,7 @@ def _run_manager(args: argparse.Namespace) -> int:
                 except KeyboardInterrupt:
                     pass
     finally:
+        set_shutdown_callback(None)
         try:
             manager.stop_all()
         except Exception:

@@ -17,7 +17,7 @@
     const renderer = new window.AvatarRenderer(document.getElementById("obsCanvas"), { transparent: true });
     let lastVisemes = [];
     async function loadInitial() {
-      // v3.0.0 Runtime 워커: /api/preset-pack (자기 프리셋 1개) · 레거시: /api/packs/{id}
+      // v3.0.1 Runtime 워커: /api/preset-pack (자기 프리셋 1개) · 레거시: /api/packs/{id}
       let res = await fetch("/api/preset-pack");
       if (!res.ok) res = await fetch(`/api/packs/${encodeURIComponent(packId)}`);
       if (res.ok) {

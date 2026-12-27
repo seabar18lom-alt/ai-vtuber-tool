@@ -1,4 +1,4 @@
-/* AI-Agent-Runtime v3.0.0 — 실행기 매니저 UI (프리셋 카드 · 전환/동시 실행 · 자원 확인 · 대화 테스트 · OBS 미리보기) */
+/* AI-Agent-Runtime v3.0.1 — 실행기 매니저 UI (프리셋 카드 · 전환/동시 실행 · 자원 확인 · 대화 테스트 · OBS 미리보기 · 시작 자동 업데이트) */
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
@@ -11,6 +11,7 @@
     pending: null,
     busy: false,
     autostart: null,
+    updateStatus: null,
   };
 
   async function api(url, opts = {}) {
@@ -39,6 +40,84 @@
     else showBanner(t, 5000);
   }
   function fmtGb(mb) { return mb == null ? "-" : `${(mb / 1024).toFixed(1)} GB`; }
+
+  /* ---------------- v3.0.1: 시작 자동 업데이트 / 수동 업데이트 ---------------- */
+  const UPDATER_TERMINAL = new Set(["up_to_date", "available", "applied", "error", "disabled"]);
+  function renderUpdateBar(st) {
+    const bar = $("updateBar");
+    const txt = $("updateBarText");
+    const applyBtn = $("updateBarApplyBtn");
+    if (!bar || !txt || !applyBtn) return;
+    if (!st) { bar.style.display = "none"; return; }
+    const state = st.state || "";
+    const msg = st.message || "";
+    if (!msg) { bar.style.display = "none"; return; }
+    if (state === "checking" || state === "applying") {
+      txt.textContent = msg; applyBtn.style.display = "none"; bar.style.display = "flex"; return;
+    }
+    if (state === "available") {
+      txt.textContent = msg;
+      // auto_apply=false(수동 모드) 또는 이전 자동 실패로 건너뛴 경우에만 수동 버튼을 노출한다.
+      const showBtn = !st.auto_apply || !!st.suppressed;
+      applyBtn.style.display = showBtn ? "inline-block" : "none";
+      bar.style.display = "flex"; return;
+    }
+    if (state === "error") {
+      txt.textContent = msg;
+      applyBtn.style.display = st.has_update ? "inline-block" : "none";
+      bar.style.display = "flex"; return;
+    }
+    if (state === "applied") {
+      txt.textContent = msg;
+      applyBtn.style.display = "none";
+      bar.style.display = "flex"; return;
+    }
+    if (state === "up_to_date" && msg.indexOf("자동 업데이트되었습니다") >= 0) {
+      txt.textContent = msg; applyBtn.style.display = "none"; bar.style.display = "flex"; return;
+    }
+    bar.style.display = "none";
+  }
+  async function refreshUpdaterStatus() {
+    try {
+      const st = await api("/api/updater/status");
+      state.updateStatus = st;
+      renderUpdateBar(st);
+      if ($("applyUpdateBtn")) $("applyUpdateBtn").style.display = (st && st.has_update && (st.state === "available" || st.state === "error")) ? "inline-block" : "none";
+      return st;
+    } catch { return null; }
+  }
+  async function watchUpdater() {
+    // 시작 자동 확인은 서버(startup 훅)가 수행한다. 결과가 정해질 때까지 짧게 상태를 읽어 배너에 반영한다.
+    for (let i = 0; i < 45; i++) {
+      const st = await refreshUpdaterStatus();
+      if (st && UPDATER_TERMINAL.has(st.state)) break;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+  async function applyUpdate() {
+    const msg = "업데이트 다운로드·SHA-256 검증·적용 중...";
+    if ($("updateBarText")) $("updateBarText").textContent = msg;
+    if ($("updateBar")) $("updateBar").style.display = "flex";
+    if ($("updateNote")) $("updateNote").textContent = msg;
+    if ($("updateBarApplyBtn")) $("updateBarApplyBtn").disabled = true;
+    if ($("applyUpdateBtn")) $("applyUpdateBtn").disabled = true;
+    try {
+      const res = await post("/api/updater/apply", {});
+      const done = res.message || "업데이트를 적용했습니다.";
+      if ($("updateNote")) $("updateNote").textContent = done;
+      if ($("updateBarText")) $("updateBarText").textContent = done;
+      if ($("updateBarApplyBtn")) $("updateBarApplyBtn").style.display = "none";
+      await refreshUpdaterStatus();
+    } catch (e) {
+      const fail = `업데이트 실패: ${e.message}`;
+      if ($("updateNote")) $("updateNote").textContent = fail;
+      if ($("updateBarText")) $("updateBarText").textContent = fail;
+      if ($("updateBar")) $("updateBar").style.display = "flex";
+    } finally {
+      if ($("updateBarApplyBtn")) $("updateBarApplyBtn").disabled = false;
+      if ($("applyUpdateBtn")) $("applyUpdateBtn").disabled = false;
+    }
+  }
 
   /* ---------------- 렌더 ---------------- */
   function renderResourceBar(st) {
@@ -83,9 +162,6 @@
     grid.innerHTML = cards.map((c) => {
       const running = !!c.running;
       const corrupt = c.status !== "ok";
-      const thumb = c.thumbnail_url
-        ? `<img class="rt-thumb" src="${esc(c.thumbnail_url)}&t=${Date.now()}" alt="" />`
-        : `<div class="rt-thumb">${corrupt ? "⚠" : "🎭"}</div>`;
       const engine = (c.engine || {}).renderer || (corrupt ? "-" : "parts2d");
       const tags = (c.tags || []).map((t) => `<span class="badge">${esc(t)}</span>`).join("");
       const wakeBadge = c.wake_active ? `<span class="badge ok">🔑 호출어 활성</span>` : "";
@@ -115,7 +191,6 @@
       return `<article class="rt-card ${running ? "running" : ""} ${corrupt ? "corrupt" : ""}" data-id="${esc(c.id)}">
         <div class="rt-card-head">
           <input type="checkbox" data-sel="${esc(c.id)}" ${state.selected.has(c.id) ? "checked" : ""} ${corrupt ? "disabled" : ""} title="동시 실행 선택" />
-          ${thumb}
           <div style="min-width:0;flex:1;">
             <div class="rt-card-title">${esc(c.name)} <small class="rt-muted">(${esc(c.id)})</small></div>
             <div class="rt-card-sub">엔진 ${esc(engine)} · v${esc(c.version || "-")}</div>
@@ -314,8 +389,13 @@
   /* ---------------- 설정 ---------------- */
   async function openSettings() {
     try {
-      const [s, a] = await Promise.all([api("/api/settings"), api("/api/autostart")]);
+      const [s, a, acfg] = await Promise.all([api("/api/settings"), api("/api/autostart"), api("/api/app-config")]);
       state.autostart = a;
+      const upd = (acfg && acfg.updater) || {};
+      if ($("updEnabled")) $("updEnabled").checked = upd.enabled !== false;
+      if ($("updAutoApply")) $("updAutoApply").checked = upd.auto_apply !== false;
+      if ($("updManifestUrl")) $("updManifestUrl").value = upd.manifest_url || "";
+      state.updaterConfig = upd;
       $("settingsPresetsDir").value = s.presets_dir || "";
       $("settingsDirNote").textContent = `우선순위: ${s.presets_dir_source === "env" ? "환경변수 AI_VTUBER_PRESETS_DIR" : s.presets_dir_source === "settings" ? "설정 파일(settings.json)" : "기본값"}${a.supported ? "" : " · 현재 비-Windows 환경이라 자동 실행 레지스트리 등록은 건너뜁니다."}`;
       $("settingsOllama").value = (s.shared_servers || {}).ollama_url || "";
@@ -390,8 +470,31 @@
     };
     $("checkUpdateBtn").onclick = async () => {
       $("updateNote").textContent = "확인 중...";
-      try { const res = await api("/api/updater/check"); $("updateNote").textContent = res.message || res.status; }
+      try {
+        const res = await api("/api/updater/check");
+        $("updateNote").textContent = res.message || res.status;
+        if (res.has_update && $("applyUpdateBtn")) $("applyUpdateBtn").style.display = "inline-block";
+      }
       catch (e) { $("updateNote").textContent = `확인 실패: ${e.message}`; }
+    };
+    $("applyUpdateBtn").onclick = applyUpdate;
+    $("updateBarApplyBtn").onclick = applyUpdate;
+    $("updateBarCloseBtn").onclick = () => { $("updateBar").style.display = "none"; };
+    $("saveUpdaterBtn").onclick = async () => {
+      try {
+        const res = await put("/api/app-config", { updater: {
+          enabled: $("updEnabled").checked,
+          auto_apply: $("updAutoApply").checked,
+          manifest_url: $("updManifestUrl").value.trim(),
+        } });
+        const upd = (res && res.updater) || {};
+        if ($("updEnabled")) $("updEnabled").checked = upd.enabled !== false;
+        if ($("updAutoApply")) $("updAutoApply").checked = upd.auto_apply !== false;
+        $("updateNote").textContent = upd.auto_apply === false
+          ? "저장됨 — 새 버전이 있으면 배너·버튼으로 알려 드립니다(수동 적용)."
+          : "저장됨 — 시작 시 새 버전을 자동으로 확인·적용합니다.";
+        await refreshUpdaterStatus();
+      } catch (e) { $("updateNote").textContent = `저장 실패: ${e.message}`; }
     };
     document.querySelectorAll(".rt-modal").forEach((m) => { m.onclick = (e) => { if (e.target === m) { if (m.id === "resourceModal") closeResourceModal(); else closeSettings(); } }; });
   }
@@ -399,6 +502,8 @@
   async function init() {
     bindEvents();
     await refresh();
+    refreshUpdaterStatus();
+    watchUpdater();
     setInterval(() => { if ($("resourceModal").style.display !== "flex") refresh(); }, 3000);
   }
   window.addEventListener("DOMContentLoaded", init);

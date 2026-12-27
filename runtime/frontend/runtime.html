@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI-Agent-Runtime v3.0.0 — 실행기</title>
+  <title>AI-Agent-Runtime v3.0.1 — 실행기</title>
   <link rel="stylesheet" href="/runtime.css" />
 </head>
 <body class="rt-body">
   <header class="rt-topbar">
-    <div class="rt-brand"><span class="rt-dot"></span> AI-Agent-Runtime <small>v3.0.0</small></div>
+    <div class="rt-brand"><span class="rt-dot"></span> AI-Agent-Runtime <small>v3.0.1</small></div>
     <div class="rt-folder" title="프리셋 폴더 (제작툴 AI-Character-Studio 가 저장한 폴더를 읽기 전용으로 봅니다)">
       <span class="rt-muted">프리셋 폴더</span>
       <code id="presetsDirLabel">-</code>
@@ -22,6 +22,13 @@
   </header>
 
   <div id="banner" class="rt-banner" style="display:none;"></div>
+
+  <!-- v3.0.1: 시작 자동 업데이트 / 수동 업데이트 알림 바 -->
+  <div id="updateBar" class="rt-updatebar" style="display:none;" role="status" aria-live="polite">
+    <span id="updateBarText"></span>
+    <button id="updateBarApplyBtn" type="button" class="btn small primary" style="display:none;">지금 업데이트</button>
+    <button id="updateBarCloseBtn" type="button" class="btn small">닫기</button>
+  </div>
 
   <section class="rt-resourcebar" id="resourceBar">
     <div class="rt-stat" id="statRam"><span>RAM</span><b>-</b><small>-</small></div>
@@ -124,9 +131,18 @@
         <div id="autostartNote" class="rt-muted small"></div>
       </section>
       <section>
-        <h4>업데이트 (SHA-256 검증)</h4>
+        <h4>업데이트 (SHA-256 검증 · 실행 시 자동 확인/적용)</h4>
+        <div class="rt-row wrap">
+          <label class="rt-check"><input id="updEnabled" type="checkbox" /> 시작 시 업데이트 확인</label>
+          <label class="rt-check"><input id="updAutoApply" type="checkbox" /> 새 버전이 있으면 자동으로 다운로드·검증·적용·재시작</label>
+          <button id="saveUpdaterBtn" type="button" class="btn small primary">업데이트 설정 저장</button>
+        </div>
+        <div class="rt-row">
+          <input id="updManifestUrl" type="text" style="flex:1;min-width:260px;" placeholder="https://api.github.com/repos/seabar18lom-alt/ai-vtuber-tool/releases/latest" />
+        </div>
         <div class="rt-row">
           <button id="checkUpdateBtn" type="button" class="btn small">업데이트 확인</button>
+          <button id="applyUpdateBtn" type="button" class="btn small primary" style="display:none;">지금 업데이트 (다운로드·적용)</button>
           <span id="updateNote" class="rt-muted small"></span>
         </div>
       </section>

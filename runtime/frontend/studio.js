@@ -1,4 +1,4 @@
-/* AI-Character-Studio v3.0.0 — 도킹형 제작툴 프론트엔드 (외형·리그·지능·설정·그리기 워크벤치 연동) */
+/* AI-Character-Studio v3.0.1 — 도킹형 제작툴 프론트엔드 (외형·리그·지능·설정·그리기 워크벤치 연동) */
 (() => {
   "use strict";
 
@@ -111,12 +111,12 @@
     const box = $("presetList");
     const okCards = cards || [];
     box.innerHTML = okCards.map((c) => {
-      const thumb = c.thumbnail_url ? `<img src="${esc(c.thumbnail_url)}&t=${Date.now()}" alt="" />` : `<div class="pi-ph">🎭</div>`;
+      // v3.0.1: 프리셋 목록 썸네일 그림(플레이스홀더 포함) 제거 — 이름·상태만 표시
       const sub = c.status === "ok"
         ? `${esc((c.engine || {}).renderer || "parts2d")}${c.dirty ? " · 미저장" : c.opened ? " · 열림" : ""}`
         : `손상됨: ${esc(c.error || c.error_code || "")}`;
       return `<div class="preset-item ${c.id === activeId ? "active" : ""} ${c.status !== "ok" ? "corrupt" : ""}" data-preset="${esc(c.id)}" title="${esc(c.description || c.name)}">
-        ${thumb}<div style="min-width:0;flex:1;"><div class="ps-name">${esc(c.name)} ${c.status === "ok" ? "" : '<span class="badge err">손상</span>'}</div><div class="ps-sub">${sub}</div></div></div>`;
+        <div style="min-width:0;flex:1;"><div class="ps-name">${esc(c.name)} ${c.status === "ok" ? "" : '<span class="badge err">손상</span>'}</div><div class="ps-sub">${sub}</div></div></div>`;
     }).join("") || `<div class="s-muted">프리셋이 없습니다. 파일 메뉴의 ‘새 프리셋 만들기’를 쓰세요.</div>`;
     box.querySelectorAll(".preset-item").forEach((el) => {
       el.onclick = () => { const id = el.dataset.preset; if (id && id !== state.presetId) openPreset(id).catch((e) => banner(`프리셋 열기 실패: ${e.message}`)); };
@@ -499,6 +499,8 @@
     const btn = $("autoPartsSplitBtn");
     btn.disabled = true;
     try {
+      // v3.0.1: 손상/미오픈 프리셋 상태에서도 반드시 이유를 상태줄·배너에 보여 준다.
+      if (!state.presetId) throw new Error("열린 프리셋이 없습니다. 먼저 왼쪽 프리셋 목록에서 정상 프리셋을 열어 주세요.");
       let src = $("autoPartsSheetPath").value.trim();
       const file = $("autoPartsSheetFile").files && $("autoPartsSheetFile").files[0];
       if (file) {
@@ -514,7 +516,8 @@
       clog(`자동 분할: ${res.sheet_type} ${res.detected_cells}컷 → ${res.slots_assigned.length}슬롯`);
       await afterAutoPartsApplied();
     } catch (e) {
-      flash("autoPartsStatus", `분할 실패: ${e.message}`, 12000);
+      flash("autoPartsStatus", `분할 실패: ${e.message}`, 15000);
+      banner(`자동 분할 실패: ${e.message}`, 8000);
       clog(`자동 분할 실패: ${e.message}`);
     } finally { btn.disabled = false; }
   }
@@ -522,6 +525,7 @@
     const btn = $("autoPartsImportBtn");
     btn.disabled = true;
     try {
+      if (!state.presetId) throw new Error("열린 프리셋이 없습니다. 먼저 왼쪽 프리셋 목록에서 정상 프리셋을 열어 주세요.");
       const file = $("autoPartsZipFile").files && $("autoPartsZipFile").files[0];
       if (!file) throw new Error("파츠 ZIP 파일을 선택해 주세요.");
       flash("autoPartsStatus", `'${file.name}' 업로드 중...`, 0);
@@ -540,6 +544,7 @@
     const btn = $("autoPartsGenerateBtn");
     btn.disabled = true;
     try {
+      if (!state.presetId) throw new Error("열린 프리셋이 없습니다. 먼저 왼쪽 프리셋 목록에서 정상 프리셋을 열어 주세요.");
       const desc = $("autoPartsDescription").value.trim();
       if (!desc) throw new Error("캐릭터 설명을 입력해 주세요.");
       const types = Array.from(document.querySelectorAll(".auto-parts-ai-sheet:checked")).map((el) => el.value);
@@ -700,7 +705,9 @@
       const cfg = await api("/api/app-config");
       const upd = cfg.updater || {};
       $("upd-enabled").checked = upd.enabled !== false;
+      if ($("upd-autoApply")) $("upd-autoApply").checked = upd.auto_apply !== false;
       if (document.activeElement !== $("upd-manifestUrl")) $("upd-manifestUrl").value = upd.manifest_url || "";
+      state.appConfig = cfg;
     } catch (e) { clog(`앱 설정 조회 오류: ${e.message}`); }
   }
   async function loadEnvCheck(silent = false) {
@@ -719,7 +726,95 @@
     try {
       const res = await api("/api/updater/check");
       flash("updaterStatus", res.message || res.status, 9000);
+      if (res.has_update && $("applyUpdateBtn")) $("applyUpdateBtn").style.display = "inline-block";
     } catch (e) { flash("updaterStatus", `업데이트 확인 실패: ${e.message}`, 9000); }
+  }
+
+  /* ---------------- v3.0.1: 시작 자동 업데이트 / 수동 업데이트 UI ---------------- */
+  const UPDATER_TERMINAL = new Set(["up_to_date", "available", "applied", "error", "disabled"]);
+  function renderUpdateBar(st) {
+    const bar = $("studioUpdateBar");
+    const txt = $("studioUpdateBarText");
+    const applyBtn = $("studioUpdateApplyBtn");
+    if (!bar || !txt || !applyBtn) return;
+    if (!st) { bar.style.display = "none"; return; }
+    const stt = st.state || "";
+    const msg = st.message || "";
+    if (!msg) { bar.style.display = "none"; return; }
+    if (stt === "checking" || stt === "applying") {
+      txt.textContent = msg; applyBtn.style.display = "none"; bar.style.display = "flex";
+      if ($("updaterStatus")) flash("updaterStatus", msg, 0);
+      return;
+    }
+    if (stt === "available") {
+      txt.textContent = msg;
+      const showBtn = !st.auto_apply || !!st.suppressed;
+      applyBtn.style.display = showBtn ? "inline-block" : "none";
+      if ($("applyUpdateBtn")) $("applyUpdateBtn").style.display = "inline-block";
+      bar.style.display = "flex";
+      if ($("updaterStatus")) flash("updaterStatus", msg, 0);
+      return;
+    }
+    if (stt === "error") {
+      txt.textContent = msg;
+      applyBtn.style.display = st.has_update ? "inline-block" : "none";
+      if ($("applyUpdateBtn")) $("applyUpdateBtn").style.display = st.has_update ? "inline-block" : "none";
+      bar.style.display = "flex";
+      if ($("updaterStatus")) flash("updaterStatus", msg, 0);
+      return;
+    }
+    if (stt === "applied") {
+      txt.textContent = msg; applyBtn.style.display = "none"; bar.style.display = "flex";
+      if ($("updaterStatus")) flash("updaterStatus", msg, 0);
+      return;
+    }
+    if (stt === "up_to_date" && msg.indexOf("자동 업데이트되었습니다") >= 0) {
+      txt.textContent = msg; applyBtn.style.display = "none"; bar.style.display = "flex";
+      if ($("updaterStatus")) flash("updaterStatus", msg, 0);
+      return;
+    }
+    bar.style.display = "none";
+    if (stt === "up_to_date" && $("updaterStatus")) flash("updaterStatus", msg, 4000);
+  }
+  async function refreshUpdaterStatus() {
+    try {
+      const st = await api("/api/updater/status");
+      state.updateStatus = st;
+      renderUpdateBar(st);
+      return st;
+    } catch { return null; }
+  }
+  async function watchUpdater() {
+    // 시작 자동 확인은 서버(startup 훅)가 한다. 결과가 정해질 때까지 짧게 상태를 읽어 배너에 반영한다.
+    for (let i = 0; i < 45; i++) {
+      const st = await refreshUpdaterStatus();
+      if (st && UPDATER_TERMINAL.has(st.state)) break;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+  async function applyUpdate() {
+    const msg = "업데이트 다운로드·SHA-256 검증·적용 중...";
+    flash("updaterStatus", msg, 0);
+    if ($("studioUpdateBarText")) $("studioUpdateBarText").textContent = msg;
+    if ($("studioUpdateBar")) $("studioUpdateBar").style.display = "flex";
+    if ($("studioUpdateApplyBtn")) $("studioUpdateApplyBtn").disabled = true;
+    if ($("applyUpdateBtn")) $("applyUpdateBtn").disabled = true;
+    try {
+      const res = await post("/api/updater/apply", { force_check: true });
+      const done = res.message || "업데이트를 적용했습니다.";
+      flash("updaterStatus", done, 0);
+      if ($("studioUpdateBarText")) $("studioUpdateBarText").textContent = done;
+      if ($("studioUpdateApplyBtn")) $("studioUpdateApplyBtn").style.display = "none";
+      await refreshUpdaterStatus();
+    } catch (e) {
+      const fail = `업데이트 실패: ${e.message}`;
+      flash("updaterStatus", fail, 0);
+      if ($("studioUpdateBarText")) $("studioUpdateBarText").textContent = fail;
+      if ($("studioUpdateBar")) $("studioUpdateBar").style.display = "flex";
+    } finally {
+      if ($("studioUpdateApplyBtn")) $("studioUpdateApplyBtn").disabled = false;
+      if ($("applyUpdateBtn")) $("applyUpdateBtn").disabled = false;
+    }
   }
   async function loadSetupWizard() {
     try {
@@ -853,7 +948,7 @@
   }
   function showAbout() {
     const s = state.session || {};
-    banner(`AI-Character-Studio v${s.version || "3.0.0"} · 프리셋 폴더: ${s.presets_dir || "-"} · 작업 사본: ${s.work_root || "-"}`, 10000);
+    banner(`AI-Character-Studio v${s.version || "3.0.1"} · 프리셋 폴더: ${s.presets_dir || "-"} · 작업 사본: ${s.work_root || "-"}`, 10000);
   }
   function fillPartsPath() {
     const wr = (state.session && state.session.work_root) || "";
@@ -1147,11 +1242,21 @@
     };
     $("saveUpdaterBtn").onclick = async () => {
       try {
-        await put("/api/app-config", { updater: { enabled: $("upd-enabled").checked, manifest_url: $("upd-manifestUrl").value.trim() } });
-        flash("updaterStatus", "업데이트 설정 저장 완료", 4000);
+        await put("/api/app-config", { updater: {
+          enabled: $("upd-enabled").checked,
+          auto_apply: $("upd-autoApply") ? $("upd-autoApply").checked : true,
+          manifest_url: $("upd-manifestUrl").value.trim(),
+        } });
+        flash("updaterStatus", $("upd-autoApply") && $("upd-autoApply").checked
+          ? "업데이트 설정 저장 완료 — 시작 시 새 버전을 자동으로 확인·적용합니다."
+          : "업데이트 설정 저장 완료 — 새 버전이 있으면 배너·버튼으로 알려 드립니다(수동 적용).", 7000);
+        await refreshUpdaterStatus();
       } catch (e) { flash("updaterStatus", `설정 저장 실패: ${e.message}`, 7000); }
     };
     $("checkUpdateBtn").onclick = checkUpdates;
+    if ($("applyUpdateBtn")) $("applyUpdateBtn").onclick = applyUpdate;
+    if ($("studioUpdateApplyBtn")) $("studioUpdateApplyBtn").onclick = applyUpdate;
+    if ($("studioUpdateCloseBtn")) $("studioUpdateCloseBtn").onclick = () => { $("studioUpdateBar").style.display = "none"; };
     $("exportPackBtn").onclick = exportPresetZip;
     $("clearConsoleBtn").onclick = () => { $("studioConsole").textContent = "Studio 콘솔이 비워졌습니다."; };
     window.addEventListener("beforeunload", (e) => { if (state.dirty) { e.preventDefault(); e.returnValue = ""; } });
@@ -1163,16 +1268,32 @@
     bindEvents();
     try {
       await loadSession();
+      await loadAppConfig();
       const params = new URLSearchParams(location.search);
       const want = params.get("preset") || (state.session && state.session.active_preset) || ((state.session.presets || []).filter((c) => c.status === "ok")[0] || {}).id;
       if (want) {
-        await openPreset(want);
-        if (params.get("paint")) openPaint(params.get("paint"));
+        try {
+          await openPreset(want);
+          if (params.get("paint")) openPaint(params.get("paint"));
+        } catch (openErr) {
+          const bad = ((state.session.presets || []).find((c) => c.id === want) || {});
+          if (bad.status && bad.status !== "ok") {
+            banner(`프리셋을 열 수 없습니다 — ${bad.error || openErr.message}`, 0);
+          } else {
+            banner(`프리셋 열기 실패: ${openErr.message}`, 0);
+          }
+          clog(`프리셋 열기 실패(${want}): ${openErr.message}`);
+        }
       } else {
-        banner("프리셋이 없습니다. ‘기본 아키 프리셋 시드’ 또는 ‘새 프리셋 만들기’를 사용하세요.", 0);
+        const corrupt = (state.session.presets || []).filter((c) => c.status !== "ok");
+        banner(corrupt.length
+          ? `프리셋이 손상되었습니다 — ${corrupt[0].name}: ${corrupt[0].error || corrupt[0].error_code || ""}`
+          : "프리셋이 없습니다. ‘기본 아키 프리셋 시드’ 또는 ‘새 프리셋 만들기’를 사용하세요.", 0);
         setWorkspace("intelligence");
       }
       connectWS();
+      refreshUpdaterStatus();
+      watchUpdater();
       setInterval(async () => {
         if (!state.presetId) return;
         try {

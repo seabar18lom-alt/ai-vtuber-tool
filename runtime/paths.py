@@ -16,7 +16,10 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.0.1"
+# v3.0.1: updater 기본값(auto_apply=true)을 1회 승계하기 위한 설정 개정 번호.
+# 예전 app_config.json 에는 이 키가 없고(=rev 1), auto_apply=false 가 '기본값'으로 저장돼 있다.
+UPDATER_DEFAULTS_REV = 2
 APP_PRODUCTS = ("suite", "studio", "runtime")
 DEFAULT_ASSET_PREFIXES = {
     "suite": "ai-vtuber-tool",
@@ -114,7 +117,8 @@ def default_app_config() -> Dict[str, Any]:
         "updater": {
             "enabled": True,
             "manifest_url": DEFAULT_UPDATER_MANIFEST_URL,
-            "auto_apply": False,
+            "auto_apply": True,
+            "defaults_rev": UPDATER_DEFAULTS_REV,
             "token_env": DEFAULT_UPDATER_TOKEN_ENV,
             "timeout_sec": 10,
             "backup_dir": ".backup_prev",
@@ -122,6 +126,50 @@ def default_app_config() -> Dict[str, Any]:
             "exe_name": DEFAULT_EXE_NAMES[app_product()],
         },
     }
+
+
+def resolved_updater_config(cfg: Dict[str, Any] | None = None, product: str | None = None) -> Dict[str, Any]:
+    """업데이트 설정을 현재 제품(studio/runtime/suite) 기준으로 해석한다.
+
+    `asset_prefix`·`exe_name` 은 사용자 설정이 아니라 제품별 파생값이므로 항상 현재 제품 값으로 덮어쓴다
+    (app_config.json 에 저장된 값이나 번들 default_config.json 에 남은 값에 끌려가지 않게).
+    """
+    base = dict(cfg or {}) if cfg is not None else load_app_config()
+    upd = dict(base.get("updater") or {})
+    prod = str(product or app_product() or "suite").strip().lower()
+    if prod not in DEFAULT_ASSET_PREFIXES:
+        prod = "suite"
+    upd["asset_prefix"] = DEFAULT_ASSET_PREFIXES[prod]
+    upd["exe_name"] = DEFAULT_EXE_NAMES[prod]
+    return upd
+
+
+def _migrate_updater_defaults(cfg: Dict[str, Any], user_cfg: Dict[str, Any] | None = None) -> Dict[str, Any]:
+    """v3.0.1 설정 마이그레이션: rev 1(구버전) 사용자 저장본의 auto_apply=false 는 '기본값(false)'이 저장된 것이므로
+    새 기본값(true)으로 1회 승계한다. 이후 사용자가 설정 화면에서 끄면 rev 2 로 저장돼 그 선택을 유지한다.
+
+    주의: 번들 default_config.json 에는 새 defaults_rev=2 가 들어 있으므로, 판단은 병합본이 아니라
+    사용자 app_config.json 자체의 updater.defaults_rev 로 한다.
+    """
+    user_upd = (user_cfg or {}).get("updater") if isinstance(user_cfg, dict) else None
+    if not isinstance(user_upd, dict) or "auto_apply" not in user_upd:
+        # 사용자가 auto_apply 를 한 번도 저장한 적 없으면 새 기본값(true)을 그대로 사용
+        return cfg
+    try:
+        rev = int(user_upd.get("defaults_rev") or 1)
+    except (TypeError, ValueError):
+        rev = 1
+    if rev >= UPDATER_DEFAULTS_REV:
+        return cfg
+    upd = dict(cfg.get("updater") or {})
+    was_false = not bool(user_upd.get("auto_apply"))
+    upd["auto_apply"] = True
+    upd["defaults_rev"] = UPDATER_DEFAULTS_REV
+    if was_false:
+        upd["auto_apply_migrated"] = True
+    cfg = dict(cfg)
+    cfg["updater"] = upd
+    return cfg
 
 
 def load_app_config(base_dir: Path | None = None) -> Dict[str, Any]:
@@ -135,9 +183,11 @@ def load_app_config(base_dir: Path | None = None) -> Dict[str, Any]:
             cfg = _deep_merge(cfg, _read_json_safe(cand))
 
     user_cfg_path = app_dir / "config" / "app_config.json"
+    user_cfg: Dict[str, Any] = {}
     if user_cfg_path.exists():
-        cfg = _deep_merge(cfg, _read_json_safe(user_cfg_path))
-    return cfg
+        user_cfg = _read_json_safe(user_cfg_path)
+        cfg = _deep_merge(cfg, user_cfg)
+    return _migrate_updater_defaults(cfg, user_cfg)
 
 
 def save_app_config(updates: Dict[str, Any], base_dir: Path | None = None) -> Dict[str, Any]:
@@ -166,6 +216,20 @@ def save_app_config(updates: Dict[str, Any], base_dir: Path | None = None) -> Di
         sanitized["updater"] = upd
 
     merged = _deep_merge(current, sanitized)
+    # v3.0.1: 제품별 파생값(asset_prefix/exe_name)은 사용자 설정 파일에 저장하지 않는다
+    # (Studio/Runtime 이 같은 폴더를 공유하거나 설정을 복사해도 다른 제품의 자산을 받지 않도록).
+    merged_upd = merged.get("updater")
+    if isinstance(merged_upd, dict):
+        merged_upd = dict(merged_upd)
+        merged_upd.pop("asset_prefix", None)
+        merged_upd.pop("exe_name", None)
+        merged_upd["defaults_rev"] = max(
+            int(merged_upd.get("defaults_rev") or 1),
+            UPDATER_DEFAULTS_REV,
+        )
+        # 마이그레이션 표시는 런타임 힌트일 뿐이므로 저장하지 않는다.
+        merged_upd.pop("auto_apply_migrated", None)
+        merged["updater"] = merged_upd
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = cfg_path.with_suffix(".json.tmp")
     tmp_path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -1,4 +1,4 @@
-"""AI-Agent-Runtime.exe v3.0.0 전용 서버 — 매니저 앱 + 프리셋 워커 앱.
+"""AI-Agent-Runtime.exe v3.0.1 전용 서버 — 매니저 앱 + 프리셋 워커 앱.
 
 Runtime 번들에는 `pipeline/`·PSD 파서·그리기 에디터·Studio 프론트엔드가 전혀 들어가지 않는다.
 이 모듈이 import 하는 것: fastapi/uvicorn/pydantic/httpx + runtime.{paths,preset_loader,worker_manager,
@@ -13,7 +13,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -22,12 +22,15 @@ from pydantic import BaseModel
 
 from runtime.brain_router import generate_reply
 from runtime.lipsync import text_to_visemes
+from runtime.auto_update import AutoUpdateManager, UpdateInProgressError
 from runtime.paths import (
     APP_VERSION,
     app_product,
     load_app_config,
     resolve_app_dir,
     resolve_bundle_dir,
+    resolved_updater_config,
+    save_app_config,
     setup_file_logging,
 )
 from runtime.tts_engine import audio_cache_dir, synthesize_speech
@@ -43,6 +46,44 @@ from shared.preset_store import PresetError
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 logger = logging.getLogger("vtuber.runtime")
 _manager_singleton: Optional[WorkerManager] = None
+
+# v3.0.1: 실행 시 자동 업데이트 · 업데이트 후 앱 종료 콜백(런처가 등록)
+_shutdown_callback: Optional[Callable[[], None]] = None
+_pending_exit_delay: Optional[float] = None
+auto_update = AutoUpdateManager()
+
+
+def set_shutdown_callback(cb: Optional[Callable[[], None]]) -> None:
+    global _shutdown_callback, _pending_exit_delay
+    _shutdown_callback = cb
+    if cb is not None and _pending_exit_delay is not None:
+        delay = _pending_exit_delay
+        _pending_exit_delay = None
+        _schedule_app_exit(delay)
+
+
+def _schedule_app_exit(delay_sec: float = 1.2) -> bool:
+    """업데이트 교체를 위해 실행 중 워커 정리 → 창/서버 종료를 예약한다."""
+    global _pending_exit_delay
+    cb = _shutdown_callback
+    if cb is None:
+        _pending_exit_delay = float(delay_sec)
+        return False
+    _pending_exit_delay = None
+
+    def _delayed() -> None:
+        try:
+            cb()
+        except Exception:
+            logger.exception("업데이트 종료 콜백 실행 중 오류")
+
+    timer = threading.Timer(delay_sec, _delayed)
+    timer.daemon = True
+    timer.start()
+    return True
+
+
+auto_update.set_exit_scheduler(_schedule_app_exit)
 
 
 def frontend_dir() -> Path:
@@ -151,9 +192,19 @@ class ProxySpeakBody(BaseModel):
     emotion: str = "happy"
 
 
+class AppConfigUpdateBody(BaseModel):
+    updater: Optional[Dict[str, Any]] = None
+
+
 def create_manager_app(manager: Optional[WorkerManager] = None) -> FastAPI:
     mgr = configure_manager(manager) if manager is not None else get_manager()
     app = FastAPI(title=f"AI-Agent-Runtime v{APP_VERSION}", version=APP_VERSION)
+
+    def _startup_auto_update() -> None:
+        # v3.0.1: Runtime 매니저도 시작 시 조용히 새 버전을 확인하고 auto_apply 면 자동 적용·재시작한다.
+        auto_update.start_startup_check()
+
+    app.add_event_handler("startup", _startup_auto_update)
 
     @app.get("/")
     async def index():
@@ -169,12 +220,15 @@ def create_manager_app(manager: Optional[WorkerManager] = None) -> FastAPI:
 
     @app.get("/api/health")
     async def api_health():
+        cfg_health = load_app_config()
         return {
             "status": "ok",
             "version": APP_VERSION,
             "product": app_product(),
             "mode": "manager",
             "manager_port": int(os.environ.get("VTUBER_MANAGER_PORT", str(DEFAULT_MANAGER_PORT))),
+            "updater_enabled": bool((cfg_health.get("updater") or {}).get("enabled", True)),
+            "updater_auto_apply": bool((cfg_health.get("updater") or {}).get("auto_apply", True)),
         }
 
     @app.get("/api/cards")
@@ -314,9 +368,7 @@ def create_manager_app(manager: Optional[WorkerManager] = None) -> FastAPI:
         from runtime.updater import UpdateError, check_for_update, effective_app_version
 
         cfg = load_app_config()
-        upd_cfg = dict(cfg.get("updater") or {})
-        upd_cfg["asset_prefix"] = "AI-Agent-Runtime"
-        upd_cfg["exe_name"] = "AI-Agent-Runtime.exe"
+        upd_cfg = resolved_updater_config(cfg, "runtime")
         cur_ver = effective_app_version(cfg.get("version"), APP_VERSION)
         if not bool(upd_cfg.get("enabled", False)):
             return {"ok": True, "status": "disabled", "has_update": False, "current_version": cur_ver, "message": "자동 업데이트가 꺼져 있습니다."}
@@ -332,8 +384,52 @@ def create_manager_app(manager: Optional[WorkerManager] = None) -> FastAPI:
             "has_update": bool(info.has_update),
             "current_version": cur_ver,
             "latest_version": info.latest_version,
+            "auto_apply": bool(upd_cfg.get("auto_apply", True)),
             "message": (f"새 버전 {info.latest_version}을(를) 사용할 수 있습니다 (현재 v{cur_ver})." if info.has_update else f"현재 최신 버전(v{cur_ver})입니다."),
         }
+
+    @app.get("/api/updater/status")
+    async def api_updater_status():
+        """v3.0.1: 시작 시 자동 업데이트 결과(배너·수동 버튼용) 스냅샷."""
+        return auto_update.status()
+
+    @app.post("/api/updater/apply")
+    async def api_updater_apply():
+        """v3.0.1: Studio `/api/updater/apply` 와 같은 계약 — 확인 → 다운로드 → SHA-256 검증 → 적용 → 재시작."""
+        from runtime.updater import UpdateError
+
+        try:
+            res = await asyncio.to_thread(auto_update.apply_manual)
+            logger.info("업데이트 적용 결과: mode=%s version=%s", res.get("mode"), res.get("version"))
+            return res
+        except UpdateInProgressError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        except UpdateError as exc:
+            logger.warning("업데이트 적용 실패: %s", exc)
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            logger.exception("업데이트 적용 중 예기치 않은 오류")
+            raise HTTPException(status_code=500, detail=f"업데이트 적용 실패: {exc}")
+
+    @app.get("/api/app-config")
+    async def api_get_app_config():
+        cfg = load_app_config()
+        upd = resolved_updater_config(cfg, "runtime")
+        # 보안: 토큰 값이 아니라 환경변수 이름만 노출된다.
+        return {"ok": True, "version": cfg.get("version") or APP_VERSION, "updater": upd}
+
+    @app.put("/api/app-config")
+    async def api_save_app_config(body: AppConfigUpdateBody):
+        updates: Dict[str, Any] = {}
+        if body.updater is not None:
+            updates["updater"] = dict(body.updater)
+        try:
+            saved = save_app_config(updates)
+            logger.info("실행기 업데이트 설정 저장 (enabled=%s auto_apply=%s)", (saved.get("updater") or {}).get("enabled"), (saved.get("updater") or {}).get("auto_apply"))
+            return {"ok": True, "updater": resolved_updater_config(saved, "runtime")}
+        except Exception as exc:
+            logger.exception("앱 설정 저장 실패")
+            raise HTTPException(status_code=500, detail=f"앱 설정 저장 실패: {exc}")
 
     # --- 실행 중 워커 프록시(대화 테스트) ---
     @app.post("/api/workers/{preset_id}/chat")

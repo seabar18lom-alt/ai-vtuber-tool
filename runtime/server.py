@@ -77,6 +77,7 @@ from runtime.pack_loader import (
     sanitize_pack_for_client,
     save_pack_section,
 )
+from runtime.auto_update import AutoUpdateManager, UpdateInProgressError
 from runtime.paths import (
     APP_VERSION,
     app_product,
@@ -85,6 +86,7 @@ from runtime.paths import (
     resolve_app_dir,
     resolve_bundle_dir,
     resolve_packs_root,
+    resolved_updater_config,
     save_app_config,
     setup_file_logging,
 )
@@ -116,18 +118,28 @@ LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _shutdown_callback: Optional[Callable[[], None]] = None
 _update_lock = threading.Lock()
 _update_in_progress = False
+_pending_exit_delay: Optional[float] = None
+auto_update = AutoUpdateManager()
 
 
 def set_shutdown_callback(cb: Optional[Callable[[], None]]) -> None:
     """GUI 런처가 업데이트 교체 종료 시 창과 서버를 안전 종료할 수 있도록 콜백을 등록한다."""
-    global _shutdown_callback
+    global _shutdown_callback, _pending_exit_delay
     _shutdown_callback = cb
+    if cb is not None and _pending_exit_delay is not None:
+        # 업데이트 적용이 창 콜백 등록보다 먼저 끝난 경우를 놓치지 않고 이어서 종료한다.
+        delay = _pending_exit_delay
+        _pending_exit_delay = None
+        _schedule_app_exit(delay)
 
 
-def _schedule_app_exit(delay_sec: float = 0.8) -> None:
+def _schedule_app_exit(delay_sec: float = 0.8) -> bool:
+    global _pending_exit_delay
     cb = _shutdown_callback
     if cb is None:
-        return
+        _pending_exit_delay = float(delay_sec)
+        return False
+    _pending_exit_delay = None
 
     def _delayed() -> None:
         try:
@@ -138,6 +150,19 @@ def _schedule_app_exit(delay_sec: float = 0.8) -> None:
     timer = threading.Timer(delay_sec, _delayed)
     timer.daemon = True
     timer.start()
+    return True
+
+
+auto_update.set_exit_scheduler(_schedule_app_exit)
+
+
+def _startup_auto_update_handler() -> None:
+    """v3.0.1: Studio(v3 셸)와 Runtime 만 서버 시작 시 자동 업데이트를 확인한다(레거시 suite 제외)."""
+    if app_product() in ("studio", "runtime"):
+        auto_update.start_startup_check()
+
+
+app.add_event_handler("startup", _startup_auto_update_handler)
 
 
 @app.exception_handler(Exception)
@@ -374,7 +399,7 @@ async def api_health():
         "no_api": os.environ.get("VTUBER_NO_API") == "1",
         "log_file": os.environ.get("VTUBER_LOG_FILE", str(SERVER_LOG_FILE)),
         "updater_enabled": bool(upd.get("enabled", True)),
-        "updater_auto_apply": bool(upd.get("auto_apply", False)),
+        "updater_auto_apply": bool(upd.get("auto_apply", True)),
         "startup_preset": os.environ.get("VTUBER_STARTUP_PRESET", ""),
         "minimized": os.environ.get("VTUBER_START_MINIMIZED") == "1",
         "active_preset_id": active.get("preset_id", "") if active else "",
@@ -981,7 +1006,7 @@ async def api_recent_logs(lines: int = 80):
 @app.get("/api/updater/check")
 async def api_updater_check():
     cfg = load_app_config()
-    upd_cfg = dict(cfg.get("updater") or {})
+    upd_cfg = resolved_updater_config(cfg)
     cur_ver = effective_app_version(cfg.get("version"), APP_VERSION)
     if not bool(upd_cfg.get("enabled", False)):
         return {
@@ -1055,53 +1080,27 @@ async def api_updater_check():
     }
 
 
+@app.get("/api/updater/status")
+async def api_updater_status():
+    """v3.0.1: 시작 시 자동 업데이트 결과(배너 표시용) 스냅샷."""
+    return auto_update.status()
+
+
 @app.post("/api/updater/apply")
 async def api_updater_apply(req: UpdaterApplyRequest | None = None):
-    global _update_in_progress
-    with _update_lock:
-        if _update_in_progress:
-            raise HTTPException(status_code=409, detail="이미 업데이트가 진행 중입니다.")
-        _update_in_progress = True
-
+    """v3.0.1: StartupAutoUpdate 오케스트레이터로 위임(단일 실행 잠금·실패 상태 기록)."""
     try:
-        cfg = load_app_config()
-        upd_cfg = dict(cfg.get("updater") or {})
-        cur_ver = effective_app_version(cfg.get("version"), APP_VERSION)
-        if not bool(upd_cfg.get("enabled", False)) or not str(upd_cfg.get("manifest_url") or "").strip():
-            raise HTTPException(status_code=400, detail="업데이트 채널이 비활성화되었거나 URL이 비어 있습니다.")
-
-        info = await run_in_threadpool(check_for_update, upd_cfg, cur_ver)
-        if info is None or not info.has_update:
-            return {
-                "ok": True,
-                "mode": "up_to_date",
-                "requires_exit": False,
-                "message": f"이미 최신 버전(v{cur_ver})입니다.",
-            }
-
-        res = await run_in_threadpool(
-            perform_update,
-            info,
-            resolve_app_dir(),
-            timeout_sec=float(upd_cfg.get("timeout_sec", 60.0) or 60.0),
-            backup_dir_name=str(upd_cfg.get("backup_dir") or ".backup_prev"),
-            updater_cfg=upd_cfg,
-        )
+        res = await run_in_threadpool(auto_update.apply_manual)
         logger.info("업데이트 적용 결과: mode=%s version=%s", res.get("mode"), res.get("version"))
-        if res.get("requires_exit"):
-            _schedule_app_exit(0.8)
-        return {"ok": True, **res}
-    except HTTPException:
-        raise
+        return res
+    except UpdateInProgressError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except UpdateError as exc:
         logger.warning("업데이트 적용 실패: %s", exc)
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         logger.exception("업데이트 적용 중 예기치 않은 오류")
         raise HTTPException(status_code=500, detail=f"업데이트 적용 실패: {exc}")
-    finally:
-        with _update_lock:
-            _update_in_progress = False
 
 
 @app.get("/api/ollama-check")

@@ -1,4 +1,4 @@
-# THIRD PARTY NOTICES — ai-vtuber-tool v3.0.0
+# THIRD PARTY NOTICES — ai-vtuber-tool v3.0.1
 
 이 저장소는 아래 오픈소스 생태계의 아이디어·규격·도구를 참고하거나 선택적 외부 프로세스로 연동한다.
 `ai-vtuber-tool` 자체의 소스 코드에는 제3자 프로젝트의 코드를 직접 복사한 부분이 없다(설계·규격 참고).

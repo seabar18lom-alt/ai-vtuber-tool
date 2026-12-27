@@ -43,6 +43,22 @@ NESTED_CUT_ROOT_NAMES = ("aki-live2d-parts-cut-common", "aki-live2d-parts-cut")
 ALLOWED_ASSET_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".json"}
 SKIP_COPY_NAMES = {"__pycache__", ".studio_state.json", ".studio_manifest.json", ".DS_Store"}
 THUMBNAIL_SIZE = 512
+# v3.0.1: 매니페스트가 가리키는 선택 파일들. 파일이 없으면 손상으로 단정하지 않고
+# 템플릿(시드)으로 복구하거나 참조만 무시한다(구버전 프리셋의 voice/voice.json 누락 자동 복구).
+MANIFEST_OPTIONAL_REFS = ("voice", "brain", "memory", "thumbnail")
+_DEFAULT_REF_PATHS = {
+    "voice": "voice/voice.json",
+    "brain": "brain/brain.json",
+    "memory": "memory/memory.json",
+    "thumbnail": "thumbnail.png",
+}
+_REPAIR_TEMPLATE_RELS = {
+    "voice": ("voice/voice.json",),
+    "brain": ("brain/brain.json", "brain.json"),
+    "memory": ("memory/memory.json",),
+    "thumbnail": ("thumbnail.png",),
+    "character": ("brain/character.json", "character.json"),
+}
 _LOCK = threading.RLock()
 
 
@@ -307,7 +323,26 @@ def _normalize_wake_phrases(raw: Any, default_name: str) -> List[str]:
     return out[:10]
 
 
+def _summarize_missing_refs(preset_dir: Path, manifest: Dict[str, Any]) -> List[str]:
+    missing: List[str] = []
+    for key in MANIFEST_OPTIONAL_REFS:
+        val = manifest.get(key)
+        if not val:
+            continue
+        try:
+            rel = safe_rel_path(str(val), field=key)
+        except PresetError:
+            raise
+        if not (preset_dir / rel).is_file():
+            missing.append(key)
+    return missing
+
+
 def _summary_from_manifest(manifest: Dict[str, Any], preset_dir: Path) -> Dict[str, Any]:
+    try:
+        missing_refs = _summarize_missing_refs(preset_dir, manifest)
+    except PresetError:
+        missing_refs = []
     return {
         "id": manifest.get("id") or preset_dir.name,
         "name": manifest.get("name") or preset_dir.name,
@@ -322,6 +357,8 @@ def _summary_from_manifest(manifest: Dict[str, Any], preset_dir: Path) -> Dict[s
         "created_by": manifest.get("created_by") or "",
         "created_at": manifest.get("created_at") or "",
         "updated_at": manifest.get("updated_at") or "",
+        "missing_files": missing_refs,
+        "needs_repair": bool(missing_refs),
         "status": "ok",
         "error": "",
         "error_code": "",
@@ -376,17 +413,233 @@ def _load_preset_manifest(preset_dir: Path, expected_id: Optional[str] = None, f
         val = engine.get(key)
         if isinstance(val, str) and val.strip():
             _ = resolve_inside(preset_dir, val, field=f"engine.{key}")
-    for key in ("voice", "brain", "thumbnail"):
+    # 참조 상대경로 안전성 확인 (실행 코드 필드 금지).
+    # v3.0.1: voice/brain/memory/thumbnail 파일이 없어도 손상으로 단정하지 않는다.
+    #   구버전 프리셋에 voice/voice.json 이 빠진 경우가 대표적이며, load_preset 은 템플릿 폴백으로
+    #   읽고 Studio 는 repair_preset_folder() 로 빠진 파일만 보충한다. 경로 이탈(../, 절대경로)은 계속 차단.
+    for key in MANIFEST_OPTIONAL_REFS:
         val = manifest.get(key)
         if val:
-            rel = safe_rel_path(str(val), field=key)
-            if not (preset_dir / rel).is_file():
-                raise PresetError("MISSING_FILE", f"preset.json 이 가리키는 파일이 없습니다: {key}={rel}")
+            _ = safe_rel_path(str(val), field=key)
     # 실행 코드/스크립트 필드 금지(데이터 전용 계약)
     for forbidden in ("script", "exec", "command", "entrypoint", "before_start", "after_start", "plugin"):
         if manifest.get(forbidden):
             raise PresetError("FORBIDDEN_FIELD", f"프리셋 매니페스트에 실행 필드('{forbidden}')는 허용되지 않습니다.")
     return manifest, pid
+
+
+def _generic_section_default(key: str) -> Dict[str, Any]:
+    """시드 템플릿이 없는 프리셋의 빠진 참조 파일을 채울 때 쓰는 안전 기본값."""
+    if key == "voice":
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "provider": "edge_tts",
+            "model": "ko-KR-SunHiNeural",
+            "rate": 1.05,
+            "pitch": 1.1,
+            "local_endpoint": "http://127.0.0.1:9880",
+        }
+    if key == "brain":
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "provider": "ollama",
+            "model": "qwen2.5:7b",
+            "ollama_url": "http://127.0.0.1:11434",
+            "api_key": "",
+            "api_fallback": False,
+            "daily_call_limit": 50,
+            "daily_cost_limit_usd": 0.5,
+            "estimated_cost_per_call_usd": 0.002,
+            "min_interval_sec": 2.0,
+            "daily_usage": {"date": "", "api_calls": 0, "estimated_cost_usd": 0.0},
+        }
+    if key == "memory":
+        return {"schema_version": SCHEMA_VERSION, "summary": "", "user_notes": [], "history": []}
+    return {}
+
+
+def _seed_template_file(pid: str, key: str) -> Optional[Path]:
+    """내장 시드(seed/<pid> 또는 character-pack/<pid>)에서 해당 섹션 템플릿 파일을 찾는다."""
+    try:
+        src = resolve_seed_pack_dir(pid)
+    except Exception:
+        src = None
+    if src is None:
+        return None
+    for rel in _REPAIR_TEMPLATE_RELS.get(key, ()):
+        cand = src / rel
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _fallback_json_section(pid: str, key: str) -> Dict[str, Any]:
+    """참조 파일이 없을 때 읽기 전용 폴백: 같은 id 의 시드 템플릿 → 없으면 안전 기본값."""
+    tpl = _seed_template_file(pid, key)
+    if tpl is not None and key in ("voice", "brain", "memory", "character"):
+        try:
+            data = _read_json(tpl)
+            if isinstance(data, dict):
+                out = dict(data)
+                out.setdefault("schema_version", SCHEMA_VERSION)
+                if key == "character":
+                    out["id"] = pid
+                if key == "brain":
+                    out["api_key"] = ""
+                return out
+        except Exception:
+            pass
+    return _generic_section_default(key)
+
+
+def repair_preset_folder(preset_id: str, presets_dir: Path | str | None = None, *, allow_write: bool = True) -> Dict[str, Any]:
+    """v3.0.1 — 구버전 프리셋의 빠진 참조 파일(voice/brain/memory/thumbnail)을 자동 복구한다.
+
+    - 이미 있는 사용자 파일·파츠·설정은 절대 건드리지 않는다(빠진 파일만 생성).
+    - 시드/템플릿으로 채울 수 있으면 채우고, 썸네일처럼 채울 수 없는 참조는 매니페스트에서만 무시한다.
+    - 매니페스트를 바꿀 땐 원본을 `.backup/repair-<id>/preset.json` 에 보관하고 `files` 해시 목록을 갱신한다.
+    - Runtime 은 읽기 전용 계약이므로 `allow_write=False`(기본 호출은 Studio/시드 측만).
+    """
+    pid = validate_preset_id(preset_id)
+    root = resolve_presets_dir(presets_dir).resolve()
+    pdir = (root / pid).resolve()
+    try:
+        pdir.relative_to(root)
+    except ValueError as exc:
+        raise PresetError("INVALID_PATH", "보안 정책 위반: 프리셋 경로가 Presets 폴더 밖을 가리킵니다.") from exc
+    res: Dict[str, Any] = {"ok": False, "preset_id": pid, "repaired": [], "ignored": [], "files": [], "changed": False}
+    mf_path = pdir / "preset.json"
+    if not mf_path.is_file():
+        return res
+    try:
+        manifest = _read_json(mf_path)
+    except Exception:
+        return res  # JSON 자체가 손상된 경우는 별개(자동 복구 대상 아님)
+    if not isinstance(manifest, dict) or manifest.get("schema_version") != SCHEMA_VERSION:
+        return res
+    try:
+        original_sig = json.dumps(manifest, ensure_ascii=False, sort_keys=True)
+    except Exception:
+        return res
+
+    created_files: List[str] = []
+
+    def _restore_file(key: str, rel: str, *, force_generic: bool = False) -> bool:
+        """빠진 파일을 시드 템플릿(또는 안전 기본값)으로 생성한다. 성공 시 True."""
+        dest = pdir / rel
+        if dest.is_file():
+            return True
+        payload: Optional[Dict[str, Any]] = None
+        if not force_generic:
+            tpl = _seed_template_file(pid, key)
+            if tpl is not None:
+                try:
+                    data = _read_json(tpl)
+                    if isinstance(data, dict):
+                        payload = dict(data)
+                except Exception:
+                    payload = None
+        if payload is None:
+            payload = _generic_section_default(key)
+        if not payload:
+            return False
+        if key == "character":
+            payload["id"] = pid
+        if key == "brain":
+            payload["api_key"] = ""
+        payload.setdefault("schema_version", SCHEMA_VERSION)
+        if not allow_write:
+            return False
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            _write_json_atomic(dest, payload)
+            created_files.append(rel)
+            return True
+        except Exception:
+            return False
+
+    # 1) manifest 의 voice/brain/memory 참조: 빠졌으면 템플릿으로 채우고, 실패하면 참조만 무시
+    for key in ("voice", "brain", "memory"):
+        val = manifest.get(key)
+        if val:
+            rel = safe_rel_path(str(val), field=key)
+        else:
+            if pid != DEFAULT_PRESET_ID:
+                continue
+            rel = _DEFAULT_REF_PATHS[key]
+        dest = pdir / rel
+        if dest.is_file():
+            if not val:
+                manifest[key] = rel
+            continue
+        if _restore_file(key, rel):
+            res["repaired"].append(key)
+            if not val:
+                manifest[key] = rel
+        elif val:
+            # ② 복구 불가 → 그 참조만 선택적으로 무시(프리셋은 유효하게 열림)
+            manifest.pop(key, None)
+            res["ignored"].append(key)
+
+    # 2) aki 기본 템플릿의 보조 파일(brain/character.json) 중 빠진 것만 보충(사용자 파일은 그대로)
+    if pid == DEFAULT_PRESET_ID:
+        char_rel = "brain/character.json"
+        if not (pdir / char_rel).is_file() and _seed_template_file(pid, "character") is not None:
+            if _restore_file("character", char_rel):
+                res["repaired"].append("character")
+
+    # 3) thumbnail 참조가 깨졌으면 참조만 정리(파일은 자동 생성하지 않음 — UI에도 표시하지 않음)
+    tval = manifest.get("thumbnail")
+    if tval:
+        rel_t = safe_rel_path(str(tval), field="thumbnail")
+        if not (pdir / rel_t).is_file():
+            manifest.pop("thumbnail", None)
+            res["ignored"].append("thumbnail")
+
+    try:
+        changed_sig = json.dumps(manifest, ensure_ascii=False, sort_keys=True) != original_sig
+    except Exception:
+        changed_sig = False
+    if changed_sig or created_files:
+        res["changed"] = True
+        if allow_write:
+            try:
+                backup_dir = root / ".backup" / f"repair-{pid}"
+                backup_dir.mkdir(parents=True, exist_ok=True)
+                if not (backup_dir / "preset.json").is_file():
+                    shutil.copy2(mf_path, backup_dir / "preset.json")
+            except Exception:
+                pass
+            manifest["files"] = compute_file_manifest(pdir, exclude={"preset.json"})
+            _write_json_atomic(mf_path, manifest)
+    res["files"] = created_files
+    res["ok"] = True
+    return res
+
+
+def repair_all_presets(presets_dir: Path | str | None = None) -> Dict[str, Dict[str, Any]]:
+    """Presets 폴더 안의 모든 프리셋을 검사해 빠진 참조 파일만 보충한다(Studio 전용, Runtime 은 부르지 않음)."""
+    root = resolve_presets_dir(presets_dir)
+    out: Dict[str, Dict[str, Any]] = {}
+    if not root.is_dir():
+        return out
+    try:
+        children = sorted(root.iterdir(), key=lambda p: p.name.lower())
+    except Exception:
+        return out
+    for child in children:
+        if not child.is_dir():
+            continue
+        if child.name.startswith((".", "~", "$")):
+            continue
+        try:
+            pid = validate_preset_id(child.name)
+            rep = repair_preset_folder(pid, root)
+        except Exception:
+            continue
+        if rep.get("changed") or rep.get("repaired") or rep.get("ignored"):
+            out[pid] = rep
+    return out
 
 
 def load_preset(preset_id: str, presets_dir: Path | str | None = None, *, verify_files: bool = False) -> Dict[str, Any]:
@@ -402,12 +655,22 @@ def load_preset(preset_id: str, presets_dir: Path | str | None = None, *, verify
         raise PresetError("NOT_FOUND", f"프리셋을 찾을 수 없습니다: {pid}")
     manifest, pid = _load_preset_manifest(preset_dir, expected_id=None)
     if verify_files and isinstance(manifest.get("files"), list):
+        tolerated_missing = {"brain/character.json"}
+        for key in MANIFEST_OPTIONAL_REFS:
+            val = manifest.get(key)
+            if val:
+                try:
+                    tolerated_missing.add(safe_rel_path(str(val), field=key))
+                except PresetError:
+                    pass
         for item in manifest["files"]:
             if not isinstance(item, dict) or not item.get("path"):
                 continue
             rel = safe_rel_path(item["path"], field="files.path")
             fp = preset_dir / rel
             if not fp.is_file():
+                if rel in tolerated_missing:
+                    continue  # 선택 파일 누락은 템플릿 폴백/복구 대상으로 허용
                 raise PresetError("HASH_MISMATCH", f"프리셋 파일이 누락되었습니다: {rel}")
             h = hashlib.sha256(fp.read_bytes()).hexdigest()
             if item.get("sha256") and h != item["sha256"]:
@@ -449,8 +712,14 @@ def load_preset(preset_id: str, presets_dir: Path | str | None = None, *, verify
             raise PresetError("CORRUPT_JSON", f"{rel_val} JSON 이 손상되었습니다: {exc.__class__.__name__}") from exc
 
     voice = _opt_dict(manifest.get("voice"))
+    if not voice:
+        voice = _fallback_json_section(pid, "voice")
     brain = _opt_dict(manifest.get("brain"))
+    if not brain:
+        brain = _fallback_json_section(pid, "brain")
     character = _opt_dict("brain/character.json")
+    if not character:
+        character = _fallback_json_section(pid, "character")
     memory = _opt_dict(manifest.get("memory"))
     if not memory:
         memory = {"summary": "", "user_notes": [], "history": []}
@@ -808,7 +1077,7 @@ def build_preset_from_pack(
     description: str = "",
     wake_phrases: Optional[List[str]] = None,
     tags: Optional[List[str]] = None,
-    created_by: str = "AI-Character-Studio 3.0.0",
+    created_by: str = "AI-Character-Studio 3.0.1",
 ) -> Dict[str, Any]:
     """character-pack 레이아웃 폴더(또는 이미 완성된 프리셋 폴더)를 프리셋 계약 폴더로 변환해 out_dir 에 쓴다."""
     pid = validate_preset_id(preset_id)
@@ -955,7 +1224,18 @@ def seed_default_preset(
     root = resolve_presets_dir(presets_dir)
     target = root / pid
     if (target / "preset.json").is_file() and not overwrite:
-        return {"ok": True, "seeded": False, "reason": "exists", "preset_id": pid, "presets_dir": str(root)}
+        # v3.0.1: 이미 있는 구버전/부분 손상 프리셋도 빠진 참조 파일만 조용히 보충한다(사용자 수정 유지).
+        rep: Dict[str, Any] = {}
+        try:
+            rep = repair_preset_folder(pid, root)
+        except Exception:
+            rep = {}
+        out = {"ok": True, "seeded": False, "reason": "exists", "preset_id": pid, "presets_dir": str(root)}
+        if rep.get("repaired"):
+            out["repaired"] = rep["repaired"]
+        if rep.get("ignored"):
+            out["ignored_refs"] = rep["ignored"]
+        return out
     src = Path(seed_pack_dir).resolve() if seed_pack_dir else resolve_seed_pack_dir(pid)
     if src is None or not src.is_dir():
         raise PresetError(

@@ -1,35 +1,32 @@
-# 5분 테스트 체크리스트 (v3.0.0 · 2분리 Studio + Runtime · 정상 2 · 예외 3)
+# 5분 테스트 체크리스트 (v3.0.1 · 실행 시 자동 업데이트 + 구버전 프리셋 복구 + UI 정리 · 정상 2 · 예외 3)
 
-- **작성일**: 2026-12-27 (KST)
+- **작성일**: 2026-12-28 (KST)
 - **기준 PC**: Windows 11 / RTX 3060 12GB / RAM 32GB / Python 3.11.9
 
 ## 1. 자동 검증 완료 항목 (Linux Python 3.12 · unittest + smoke)
-- [x] `python -m unittest discover -s tests -v` 전체 통과 (기존 v2.4.0 49개 + v3.0.0 신규 `test_v300_dual_apps.py`)
+- [x] `python -m unittest discover -s tests -v` 전체 통과 (기존 73개 + v3.0.1 신규 `test_v301_updater.py` 22개 · `test_v301_presets_ui.py` 15개)
 - [x] `python tests/test_smoke.py` 통과
-- [x] **프리셋 계약**: aki 시드(파츠 41장·has_cut_pack=True) · 원자적 저장(스테이징→교체→.backup) · read-only 스캔 · 손상 JSON/`..`/절대경로/실행 필드/원시 시크릿 차단
-- [x] **런타임 워커 매니저**: 다중 워커 독립 포트(18100~)·독립 기억 폴더(`Runtime/workers/<id>` 격리)·호출어 1개 정책 · RAM/VRAM 자원 경고(409 RESOURCE_WARNING → confirm 재요청) · stop/stop-all
-- [x] **워커 API**: `/api/preset-pack`·`/api/chat`(오프라인 응답 + 워커 기억에만 기록, 프리셋 폴더 무변경)·`/preset-assets` 허용 확장자만 · 매니저 프록시
-- [x] **PSD 감시**: 합성 PSD(RAW/RLE 레이어) 파싱 → 레이어 이름→슬롯 매핑 → parts/psd 원자 저장·rigging 갱신 · mtime/size 안정화 후 1회 반영 · 임시 파일 무시 · 실패 시 마지막 정상본 유지
-- [x] **그리기 API**: 문서 로드(기본 파츠 PNG → 레이어) · 레이어 PNG 저장 · apply=true 시 painted/<slot>.png 매핑 갱신 + WS pack_updated 브로드캐스트
-- [x] **무콘솔 로그 안전성**: `launch_runtime.pyw`·`launch_studio.pyw` 모두 `_ensure_std_streams()` 첫 문장 + `uvicorn.Config(log_config=None, access_log=False)`
-- [x] **Runtime 번들 제외 계약**: `build_runtime.spec` 에 pipeline/studio/paint/studio_editor 등 없음 · `runtime.runtime_server` import 그래프에 pipeline/studio 없음
-- [x] **설치 스크립트**: `setup_suite.iss`(두 프로그램·바로가기 2개·Presets 보존) · `setup_runtime.iss`(실행기 단독) · UTF-8 BOM
-- [x] GitHub Actions Windows CI 실로그: 두 EXE 빌드(Runtime < Studio 크기) · 포터블 ZIP 2종(금지 파일·시드 41장 검사) · 설치 파일 2종 · 자산 3중 검증(크기·해시·파일명) · Release 자산 크기/SHA-256 확인 (아래 릴리스 보고 참고)
+- [x] **자동 업데이트**: 시작 시 새 버전 자동 적용(요청 종료 예약) · 최신이면 무동작 · 오프라인/타임아웃 상태만 남김 · SHA-256 불일치/손상 ZIP 거부·이전 버전 보존 · 같은 버전 자동 재시도 안 함(수동 재시도 가능) · `auto_apply:false` 배너+수동 버튼만
+- [x] **설정 마이그레이션**: 구버전 `app_config.json` 의 `auto_apply:false` 1회 승계(`defaults_rev:2`) · 이후 명시적 끄기 유지 · 파생 키(`asset_prefix`/`exe_name`) 미저장 · 제품별 자산 접두(studio/runtime) 분리
+- [x] **안전장치**: `.update_lock` 중복 적용 차단·오래된 잠금 회수 · `updater.bat` tasklist 대기·`.backup_prev` 복원·잠금 삭제 · 파일 잠김(PermissionError) 시 롤백 · `Presets`·`agent-presets`·`character-pack`·`logs`·`config/app_config.json` 보존
+- [x] **프리셋 자동 복구**: `voice/voice.json` 없는 구버전 aki 가 손상이 아닌 정상 카드 · 실행기 읽기 전용 폴백(파일 쓰지 않음) · Studio 세션/열기/시드가 빠진 파일만 보충 · 사용자 파일·파츠·설정 보존·멱등 · 썸네일 참조만 정리 · 설치 스크립트 `onlyifdoesntexist` 보충 항목
+- [x] **UI**: Runtime 카드·Studio 프리셋 목록 렌더 HTML 에 `<img>`·`rt-thumb`·`🎭` 없음(quickjs 렌더 검사) · 상태줄을 자동 분할 버튼 아래 배치 · 손상 상태/단일 이미지에서 `분할 실패: …` 상태줄·배너 표시 · 업데이트 바/설정 토글
+- [x] GitHub Actions Windows CI: 두 EXE 빌드 → 포터블 ZIP 2종 → 설치 파일 2종 → 자산 4중 검증(Release API digest = CI 해시 = `.sha256` = 로컬 다운로드 해시, 크기·파일 내용) → Release 자산 업로드
 
 ## 2. Windows 11 실기기에서 사용자가 확인할 5분 체크리스트
 
 | 구분 | 시나리오 | 기대 결과 | 확인 |
 |---|---|---|---|
-| 정상 1 | `AI-VTuber-Tool-Setup-v3.0.0.exe` 설치 → 시작 메뉴에 **AI-Character-Studio** / **AI-Agent-Runtime** 두 바로가기 → `AI-Agent-Runtime` 실행 | 첫 실행 시 `Presets\aki` 자동 시드(이미 있으면 유지) → 카드에 **아키 (Aki)** 썸네일·태그·엔진 · 자원 바(RAM/VRAM/공유 서버/호출어/여유 충분) 표시 → 카드 `▶ 실행` → 상태가 `● 실행 중 :18100` 으로 바뀌고 `OBS 주소 복사`·`👁 OBS`·`🎤 대화` 가 나타남. `🎤 대화`에 "안녕 아키" 입력 → 감정 태그·오프라인/Ollama 응답·(연결 시 Edge-TTS 음성) | ☐ |
-| 정상 2 | `AI-Character-Studio` 실행 → 아키 프리셋에서 파츠 선택 → **🎨 그리기 창 열기** → 별도 최상위 **그리기 워크벤치** 창이 뜸 → 브러시로 몇 획 긋고 레이어 추가(α잠금/클리핑 토글)·대칭자 켜기·Undo/Redo → `Studio로 반영 ▶` → Studio 뷰포트에 즉시 반영 → `💾 프리셋 저장(Ctrl+S)` → 실행기 `🔄 새로고침` | 그리기 창이 메인과 독립된 최상위 창으로 열리고 컬러 휠·팔레트·브러시 옵션(크기·불투명·경도·간격·스무딩·필압)·레이어 패널(가시성/α/클리핑/블렌드/불투명/순서)·대칭자·Undo/Redo 가 모두 동작. 반영 직후 Studio 캔버스가 바뀌고, 저장 후 상태바가 "저장됨" — 실행기 카드는 이미 있으므로 재시작/다음 실행부터 새 파츠 로드 | ☐ |
-| 예외 1 | 실행기에서 서로 다른 프리셋 2개를 체크 → `▶ 선택 프리셋 동시 실행` (RAM 여유가 빠듯하거나 VRAM 부족한 상태) | **동시 실행 자원 확인 모달**이 뜨고 신호등(위험/주의)·가용/추가/남는 RAM·VRAM·경고 목록이 보임 → `취소` 시 아무것도 실행 안 됨 · `그래도 실행` 시에만 두 번째 워커가 다음 포트(18101)로 뜨고 호출어는 첫 워커 1개만 활성(나머지 자동 해제 안내) | ☐ |
-| 예외 2 | 프리셋 폴더의 어떤 `preset.json` 을 메모장으로 반쯤 지워 손상시키거나, `engine.params` 를 `../secret.json` 으로 바꾼 뒤 실행기 `🔄 새로고침` | 해당 카드가 **손상됨** 배지 + 오류 코드(`CORRUPT_JSON`/`INVALID_PATH`)와 함께 빨간 테두리로 표시되고 실행 버튼이 사라짐(다른 정상 프리셋은 그대로 실행 가능) | ☐ |
-| 예외 3 | Studio 그리기 창에서 `Studio로 반영`을 누르지 않고 창을 닫거나, 외부 PSD 감시 중 저장 중간(반쯤 쓰인 PSD)을 읽게 한 경우 / Krita 미설치 상태에서 `🖌 Krita로 열기` | 편집은 저장 전까지 반영·저장되지 않음(닫을 때 미저장 경고). PSD 가 불완전하면 **마지막 정상본을 유지**하고 PSD 상태 상자에 오류만 표시. Krita 미설치 시 "설치 경로를 감지하지 못했습니다 + 직접 PSD를 열어 저장하면 자동 감시가 반영" 안내만 표시(가짜 실행 없음) | ☐ |
-| 회귀 | Studio 하단 도크 **자동 파츠·PSD** 에서 아키 시트(예: 눈 10컷) 분할 → 컷 수 안 맞는 이미지 강제 분할 → AI 시트(키 없음) → **리깅 파이프라인** 도구 상태·**지능** 저장·**설치 마법사** 사양 진단 | v2.4.0 동작 그대로: 분할 성공 시 뷰포트 즉시 반영 / 컷 수 불일치 `CELL_COUNT_MISMATCH`·아무것도 저장 안 함 / 키 없음 `NO_API_KEY` 가짜 파츠 없음 / 지능 폼 저장 후 "저장됨" / 사양 진단 카드 표시 | ☐ |
+| 정상 1 | v3.0.0 설치 위에 `AI-VTuber-Tool-Setup-v3.0.1.exe` 덮어 설치 → `AI-Agent-Runtime` 실행 (인터넷 연결) | 카드에 **아키 (Aki)** 가 **썸네일 그림 없이** 이름·태그·엔진만 깔끔하게 표시 · 상단에 새 버전 알림 바(또는 최신이면 조용히 사라짐) · 다음 버전이 나오면 시작만으로 다운로드·SHA-256 검증·재기동 | ☐ |
+| 정상 2 | `AI-Character-Studio` 실행 → 구버전 `Presets\aki` 가 있던 PC → 상단 배너 오류 없이 아키가 열림 → 하단 자동 파츠에서 단일 전신 이미지 선택 → `✂️ 자동 분할 → 슬롯 배치` | Studio 세션 조회 시 빠진 `voice/voice.json`·`brain/character.json` 이 자동 보충되어 "손상됨"이 사라지고 아키 뷰포트가 정상 표시 · 버튼 **바로 아래 상태줄**에 "업로드 중..." → "분할 실패: …(시트 레이아웃 미인식 안내)" 가 보이고 상단 배너에도 표시 · 프리셋 목록에 썸네일 그림 없음 | ☐ |
+| 예외 1 | 인터넷을 끊고 Studio/Runtime 실행 | 앱은 현재 버전으로 정상 실행 · 상단 바에 "업데이트 확인 실패: … — 현재 버전으로 계속 실행합니다." 만 표시 · 자동 재시도 폭주 없음 | ☐ |
+| 예외 2 | Studio 설정 → 업데이트 → `새 버전이 있으면 자동으로…` 체크 해제 후 저장 → 재실행 | `app_config.json` 에 `auto_apply:false`, `defaults_rev:2` 저장 · 시작 시 새 버전이 있어도 자동 적용하지 않고 상단 바 + '지금 업데이트' 버튼만 표시 · 다시 켜면 자동 적용 | ☐ |
+| 예외 3 | `Presets\aki\preset.json` 을 메모장으로 반쯤 지워 손상시키거나 `engine.params` 를 `../secret.json` 으로 바꾼 뒤 실행기 새로고침 / Studio 실행 | 해당 카드가 **손상됨** 배지 + `CORRUPT_JSON`/`INVALID_PATH` 로 표시되고 실행 차단(자동 복구 대상 아님) · Studio 는 "프리셋이 손상되었습니다 — …" 배너를 띄우고, 그 상태에서 자동 분할을 눌러도 "분할 실패: 열린 프리셋이 없습니다…" 가 반드시 표시 | ☐ |
+| 회귀 | v3.0.0 기능 회귀: 그리기 창 반영·저장, 워커 전환/동시 실행·자원 경고 모달, PSD 감시, 지능·설치 마법사 | v3.0.0 동작 그대로 | ☐ |
 
 ## 3. 5줄 요약
-1. 한 설치 파일로 **AI-Character-Studio(제작툴)** 와 **AI-Agent-Runtime(실행기)** 두 프로그램이 각각 설치되고, 기본 프리셋 `아키` 가 자동 시드된다.
-2. 제작툴은 도킹형 셸(메뉴 바·워크스페이스·도크·상태바)로 새로 세우고, 그리기는 **별도 최상위 그리기 워크벤치 창**(브러시·팔레트·레이어·대칭자·필압·Undo)으로 분리해 Studio 뷰포트에 즉시 반영한다.
-3. 저장은 `Presets\<id>\preset.json` 계약으로 스테이징→원자적 교체, 실행기는 그 폴더를 읽기 전용으로만 스캔·검증한다.
-4. 실행기는 카드로 프리셋을 전환·동시 실행하고, 워커별 독립 포트·OBS 주소·기억 폴더, 공유 Ollama/SoVITS 1개, RAM/VRAM 경고 모달, 호출어 1개 정책을 지킨다.
-5. Krita/CSP PSD 자동 감시(순수 Python 파서)로 외부에서 그린 PSD 레이어를 슬롯 이름대로 즉시 반영해 준다.
+1. 두 프로그램 모두 켜면 새 버전을 조용히 확인하고, 있으면 다운로드·SHA-256 검증·적용·재시작까지 자동으로 한다(설정에서 끄고 켤 수 있음).
+2. 예전에 저장된 `auto_apply:false` 는 한 번만 새 기본값(true)으로 옮기고, 이후 사용자가 끈 선택은 유지한다.
+3. 구버전 프리셋의 `voice/voice.json` 누락은 더 이상 "손상됨"이 아니다 — 실행기는 읽기 전용 폴백, Studio·설치 프로그램은 빠진 파일만 시드 템플릿으로 보충한다.
+4. Studio 자동 분할 버튼의 상태줄을 버튼 바로 아래로 옮겨 실패 이유(열린 프리셋 없음·시트 미인식 등)가 항상 보이게 고쳤다.
+5. 프리셋 카드 썸네일 그림(🎭 포함)은 사용자 요청으로 UI에서 제거했다(파일·API 필드는 보존).

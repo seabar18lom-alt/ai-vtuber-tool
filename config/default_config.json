@@ -1,5 +1,5 @@
 {
-  "version": "3.0.0",
+  "version": "3.0.1",
   "host": "127.0.0.1",
   "port": 8765,
   "default_pack": "aki",
@@ -13,7 +13,8 @@
   "updater": {
     "enabled": true,
     "manifest_url": "https://api.github.com/repos/seabar18lom-alt/ai-vtuber-tool/releases/latest",
-    "auto_apply": false,
+    "auto_apply": true,
+    "defaults_rev": 2,
     "token_env": "VTUBER_GITHUB_TOKEN",
     "timeout_sec": 10,
     "backup_dir": ".backup_prev"

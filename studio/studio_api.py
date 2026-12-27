@@ -1,4 +1,4 @@
-"""AI-Character-Studio v3.0.0 전용 API 라우터 (`/api/studio/*`, `/preset-assets/*`, `/api/studio/paint/*`).
+"""AI-Character-Studio v3.0.1 전용 API 라우터 (`/api/studio/*`, `/preset-assets/*`, `/api/studio/paint/*`).
 
 - 공용 프리셋 저장소(`shared.preset_store`)의 작업 사본(`Presets/.studio-work/<id>`)을 편집한다.
 - `save` 는 스테이징 → 원자적 교체(`save_work_copy`)로 `Presets/<id>` 에 저장한다.
@@ -139,6 +139,16 @@ def _card_with_state(card: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _list_cards(include_corrupt: bool = True) -> List[Dict[str, Any]]:
+    # v3.0.1: 구버전 프리셋(voice/voice.json 누락 등)의 빠진 참조 파일만 조용히 보충한다.
+    # Studio 는 Presets 쓰기 권한이 있는 쪽이고, Runtime 은 읽기 전용 계약이라 호출하지 않는다.
+    ensure_studio_env()
+    try:
+        repaired = preset_store.repair_all_presets()
+        for pid, rep in repaired.items():
+            if rep.get("repaired") or rep.get("ignored"):
+                logger.info("프리셋 자동 복구 preset=%s repaired=%s ignored=%s", pid, rep.get("repaired"), rep.get("ignored"))
+    except Exception as exc:  # pragma: no cover - 복구 실패가 목록 조회를 막지 않는다
+        logger.warning("프리셋 자동 복구 점검 실패: %s", exc)
     return [_card_with_state(c) for c in preset_store.scan_presets(include_corrupt=include_corrupt)]
 
 
@@ -226,6 +236,13 @@ async def api_studio_open(payload: Dict[str, Any]):
                 preset_store.seed_default_preset()
             else:
                 raise PresetError("NOT_FOUND", f"프리셋을 찾을 수 없습니다: {pid}")
+        # v3.0.1: 열기 전에 구버전에서 빠진 참조 파일(voice/brain/memory 등)만 보충한다.
+        try:
+            rep = preset_store.repair_preset_folder(pid, root)
+            if rep.get("repaired") or rep.get("ignored"):
+                logger.info("프리셋 열기 전 자동 복구 preset=%s repaired=%s ignored=%s", pid, rep.get("repaired"), rep.get("ignored"))
+        except Exception as exc:
+            logger.warning("프리셋 자동 복구 실패 preset=%s: %s", pid, exc)
         preset_store.open_work_copy(pid, reload=reload_flag)
         with _STATE_LOCK:
             _ACTIVE_PRESET["id"] = pid

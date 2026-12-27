@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +36,7 @@ DEFAULT_PRESERVE_PATHS = (
     "config/app_config.json",
     "character-pack",
     "agent-presets",
+    "Presets",
     "tools",
     "components.json",
     "logs",
@@ -44,7 +46,12 @@ DEFAULT_PRESERVE_PATHS = (
     ".backup_prev",
     ".venv",
     ".update_staging",
+    ".update_state.json",
+    ".update_lock",
 )
+
+UPDATE_LOCK_NAME = ".update_lock"
+UPDATE_LOCK_STALE_SEC = 900.0
 
 UPDATER_USER_AGENT = "ai-vtuber-tool-updater"
 GITHUB_API_HEADERS = {
@@ -53,6 +60,46 @@ GITHUB_API_HEADERS = {
 }
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _SHA256_IN_TEXT_RE = re.compile(r"sha-?256\s*[:=]\s*`?([0-9a-fA-F]{64})`?", re.IGNORECASE)
+
+
+def acquire_update_lock(target_dir: Path, *, stale_sec: float = UPDATE_LOCK_STALE_SEC) -> Path | None:
+    """업데이트 교체 구간의 단일 실행 잠금(O_CREAT|O_EXCL). 이미 잠겨 있으면 None.
+
+    같은 폴더에서 두 인스턴스(또는 수동 버튼 + 시작 자동 업데이트)가 동시에 교체·재기동하지 못하게 한다.
+    너무 오래된 잠금(기본 15분)은 중단된 업데이트로 보고 회수한다.
+    """
+    lock_path = Path(target_dir).resolve() / UPDATE_LOCK_NAME
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    for _attempt in range(2):
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                if now - lock_path.stat().st_mtime > float(stale_sec):
+                    lock_path.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+            return None
+        except OSError:
+            return None
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(f"pid={os.getpid()}\nat={int(now)}\n")
+        except OSError:
+            pass
+        return lock_path
+    return None
+
+
+def release_update_lock(lock_path: Path | str | None) -> None:
+    if not lock_path:
+        return
+    try:
+        Path(lock_path).unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 class UpdateError(RuntimeError):
@@ -536,6 +583,7 @@ def write_updater_bat(
         f"    echo [ERROR] Update copy failed. Restoring from {backup_name}.",
         f'    if exist "{backup_name}\\{exe_name}" if exist "{exe_name}" copy /y "{backup_name}\\{exe_name}" "{exe_name}" >nul',
         f'    if exist "{backup_name}\\{exe_name}" if exist "dist\\{exe_name}" copy /y "{backup_name}\\{exe_name}" "dist\\{exe_name}" >nul',
+        '    if exist ".update_lock" del /f /q ".update_lock" >nul 2>&1',
         "    pause",
         "    exit /b 1",
         ")",
@@ -544,6 +592,8 @@ def write_updater_bat(
         lines.append(f'if exist "{src_expr}" rmdir /s /q "{src_expr}" >nul 2>&1')
     lines.extend(
         [
+            # 교체가 끝난 뒤 잠금을 풀고 새 버전을 재기동한다(실패 경로에서도 잠금을 풀어 재시도를 막지 않음).
+            'if exist ".update_lock" del /f /q ".update_lock" >nul 2>&1',
             f'if exist "{exe_name}" (',
             f'    start "" "%APP_DIR%\\{exe_name}"',
             f') else if exist "dist\\{exe_name}" (',
@@ -590,48 +640,59 @@ def perform_update(
 
     frozen = bool(getattr(sys, "frozen", False)) if is_frozen_exe is None else bool(is_frozen_exe)
 
-    with tempfile.TemporaryDirectory(prefix="vtuber_upd_") as tmp_dir_str:
-        tmp_dir = Path(tmp_dir_str)
-        zip_path = download_update_zip(
-            url=upd.download_url,
-            dest_dir=tmp_dir,
-            expected_sha256=upd.sha256,
-            timeout_sec=timeout_sec,
-            http_get=http_get,
-            asset_api_url=upd.asset_api_url,
-            updater_cfg=updater_cfg,
-        )
+    # 중복 기동 방지: 같은 설치 폴더에서 두 인스턴스가 동시에 교체하지 못하게 파일 잠금을 잡는다.
+    # (frozen 모드에서는 updater.bat 이 교체·재기동을 마친 뒤 잠금 파일을 지운다)
+    lock_path = acquire_update_lock(target_dir)
+    if lock_path is None:
+        raise UpdateError("다른 인스턴스가 이미 업데이트를 진행 중입니다. 잠시 후 다시 시도해 주세요.")
+    keep_lock = False
+    try:
+        with tempfile.TemporaryDirectory(prefix="vtuber_upd_") as tmp_dir_str:
+            tmp_dir = Path(tmp_dir_str)
+            zip_path = download_update_zip(
+                url=upd.download_url,
+                dest_dir=tmp_dir,
+                expected_sha256=upd.sha256,
+                timeout_sec=timeout_sec,
+                http_get=http_get,
+                asset_api_url=upd.asset_api_url,
+                updater_cfg=updater_cfg,
+            )
 
-        if frozen:
-            staging = target_dir / ".update_staging"
-            extract_zip_to_staging(zip_path, staging, upd.sha256, preserve_paths=preserve_paths)
-            exe_name = str((updater_cfg or {}).get("exe_name") or "AI-VTuber-Tool.exe")
-            bat_path = write_updater_bat(target_dir, staging, exe_name=exe_name, backup_dir_name=backup_dir_name)
-            popen = launcher or subprocess.Popen
-            kwargs: Dict[str, Any] = {"cwd": str(target_dir)}
-            if sys.platform == "win32":
-                kwargs["creationflags"] = CREATE_NO_WINDOW
-            popen(["cmd", "/c", str(bat_path)], **kwargs)
+            if frozen:
+                staging = target_dir / ".update_staging"
+                extract_zip_to_staging(zip_path, staging, upd.sha256, preserve_paths=preserve_paths)
+                exe_name = str((updater_cfg or {}).get("exe_name") or "AI-VTuber-Tool.exe")
+                bat_path = write_updater_bat(target_dir, staging, exe_name=exe_name, backup_dir_name=backup_dir_name)
+                popen = launcher or subprocess.Popen
+                kwargs: Dict[str, Any] = {"cwd": str(target_dir)}
+                if sys.platform == "win32":
+                    kwargs["creationflags"] = CREATE_NO_WINDOW
+                popen(["cmd", "/c", str(bat_path)], **kwargs)
+                keep_lock = True
+                return {
+                    "mode": "exe_updater",
+                    "version": upd.latest_version,
+                    "updater_bat": str(bat_path),
+                    "requires_exit": True,
+                    "message": f"{upd.latest_version} 업데이트를 시작합니다. 앱이 종료된 뒤 자동 교체·재실행됩니다.",
+                }
+
+            applied = apply_zip_update(
+                zip_path=zip_path,
+                target_dir=target_dir,
+                expected_sha256=upd.sha256,
+                preserve_paths=preserve_paths,
+                backup_dir_name=backup_dir_name,
+            )
             return {
-                "mode": "exe_updater",
+                "mode": "in_place",
                 "version": upd.latest_version,
-                "updater_bat": str(bat_path),
-                "requires_exit": True,
-                "message": f"{upd.latest_version} 업데이트를 시작합니다. 앱이 종료된 뒤 자동 교체·재실행됩니다.",
+                "applied_count": len(applied),
+                "applied_files": applied,
+                "requires_exit": False,
+                "message": f"{upd.latest_version} 업데이트 적용 완료 ({len(applied)}개 파일). 앱을 다시 시작하면 반영됩니다.",
             }
-
-        applied = apply_zip_update(
-            zip_path=zip_path,
-            target_dir=target_dir,
-            expected_sha256=upd.sha256,
-            preserve_paths=preserve_paths,
-            backup_dir_name=backup_dir_name,
-        )
-        return {
-            "mode": "in_place",
-            "version": upd.latest_version,
-            "applied_count": len(applied),
-            "applied_files": applied,
-            "requires_exit": False,
-            "message": f"{upd.latest_version} 업데이트 적용 완료 ({len(applied)}개 파일). 앱을 다시 시작하면 반영됩니다.",
-        }
+    finally:
+        if not keep_lock:
+            release_update_lock(lock_path)
