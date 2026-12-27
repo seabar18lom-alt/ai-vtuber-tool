@@ -764,27 +764,23 @@ async def api_paint_save(req: PaintSaveRequest):
         if len(req.layers) > PAINT_MAX_LAYERS:
             raise PresetError("TOO_MANY_LAYERS", f"레이어는 최대 {PAINT_MAX_LAYERS}개까지 저장할 수 있습니다.")
         blend_map = {"normal": "normal", "multiply": "multiply", "screen": "screen", "overlay": "overlay", "add": "add", "darken": "darken", "lighten": "lighten", "soft_light": "soft_light"}
-        paint_dir = work_dir / "appearance" / "paint" / slot_key
-        paint_dir.mkdir(parents=True, exist_ok=True)
-        saved_layers: List[Dict[str, Any]] = []
-        seen_ids: set[str] = set()
         import base64
 
+        # 1단계: 모든 PNG 를 먼저 검증·디코드한다(실패 시 작업 사본에 빈 폴더/반쪽 파일을 남기지 않음).
+        prepared: List[Dict[str, Any]] = []
+        seen_ids: set[str] = set()
         for idx, lyr in enumerate(req.layers):
             lid = _sanitize_layer_id(lyr.id, idx)
             while lid in seen_ids:
                 lid = f"{lid}_{idx}"
             seen_ids.add(lid)
-            raw = decode_png_base64(lyr.png_base64) if lyr.png_base64 else b""
+            if not lyr.png_base64:
+                raise PresetError("INVALID_IMAGE", f"레이어 '{lyr.name}' PNG 데이터가 비어 있습니다.")
+            raw = decode_png_base64(lyr.png_base64)
             if not raw:
                 raise PresetError("INVALID_IMAGE", f"레이어 '{lyr.name}' PNG 데이터가 비어 있습니다.")
-            rel_file = f"appearance/paint/{slot_key}/{lid}.png"
-            target = preset_store.resolve_inside(work_dir, rel_file)
-            tmp = target.parent / f".{target.name}.{uuid.uuid4().hex[:6]}.tmp"
-            tmp.write_bytes(raw)
-            os.replace(str(tmp), str(target))
             blend = blend_map.get(str(lyr.blend or "normal").strip().lower(), "normal")
-            saved_layers.append({
+            prepared.append({
                 "id": lid,
                 "name": str(lyr.name or f"레이어 {idx + 1}").strip()[:40],
                 "visible": bool(lyr.visible),
@@ -792,12 +788,29 @@ async def api_paint_save(req: PaintSaveRequest):
                 "blend": blend,
                 "alphaLock": bool(lyr.alphaLock),
                 "clipping": bool(lyr.clipping),
-                "file": rel_file,
+                "file": f"appearance/paint/{slot_key}/{lid}.png",
+                "raw": raw,
             })
-        # 캔버스 크기(합성 PNG 또는 첫 레이어 기준)
-        canvas = {"width": 1024, "height": 1024}
+        comp_raw = b""
         if req.composite_png_base64:
             comp_raw = decode_png_base64(req.composite_png_base64)
+        elif req.apply:
+            raise PresetError("MISSING_COMPOSITE", "Studio에 반영하려면 합성 PNG(composite_png_base64)가 필요합니다.")
+
+        # 2단계: 검증을 통과한 경우에만 기록
+        paint_dir = work_dir / "appearance" / "paint" / slot_key
+        paint_dir.mkdir(parents=True, exist_ok=True)
+        saved_layers: List[Dict[str, Any]] = []
+        for item in prepared:
+            target = preset_store.resolve_inside(work_dir, item["file"])
+            tmp = target.parent / f".{target.name}.{uuid.uuid4().hex[:6]}.tmp"
+            tmp.write_bytes(item.pop("raw"))
+            os.replace(str(tmp), str(target))
+            saved_layers.append(item)
+        # 캔버스 크기(합성 PNG 또는 첫 레이어 기준)
+        canvas = {"width": 1024, "height": 1024}
+        doc_canvas = canvas
+        if comp_raw:
             try:
                 from PIL import Image
                 import io
@@ -827,10 +840,6 @@ async def api_paint_save(req: PaintSaveRequest):
                 if isinstance(spec, dict):
                     spec["parts_mapping"] = dict(mapping)
                     _atomic_json(spec_path, spec)
-        else:
-            doc_canvas = canvas
-            if req.apply:
-                raise PresetError("MISSING_COMPOSITE", "Studio에 반영하려면 합성 PNG(composite_png_base64)가 필요합니다.")
         doc = {
             "schema_version": 1,
             "preset_id": pid,
