@@ -35,6 +35,8 @@ DEFAULT_PRESERVE_PATHS = (
     "config/app_config.json",
     "character-pack",
     "agent-presets",
+    "tools",
+    "components.json",
     "logs",
     "outputs",
     ".env",

@@ -60,7 +60,7 @@ function activeRenderers() {
 
 /* --- 뷰 전환 & 생성 공간 별도 팝업 창 오픈 --- */
 function showView(viewName) {
-  const allowed = new Set(["home", "run", "studio", "settings"]);
+  const allowed = new Set(["home", "run", "studio", "wizard", "settings"]);
   const target = allowed.has(viewName) ? viewName : "home";
   state.currentView = target;
   document.querySelectorAll(".view-shell").forEach((el) => {
@@ -75,6 +75,9 @@ function showView(viewName) {
   }
   if (target === "run") {
     loadPresets().catch(() => {});
+  }
+  if (target === "wizard" && state.setupWizard) {
+    state.setupWizard.refresh().catch(() => {});
   }
   if (target === "settings") {
     loadAutostart().catch(() => {});
@@ -1450,6 +1453,13 @@ async function init() {
         onStatus: (m) => flash("ed-status", m, 5000),
       });
     }
+    if (window.SetupWizardController) {
+      state.setupWizard = new window.SetupWizardController({
+        api,
+        escapeHtml,
+        showView,
+      });
+    }
 
     bindEvents();
     initMic();
@@ -1460,10 +1470,13 @@ async function init() {
     await loadPack(state.packId);
     await loadAutostart();
     await loadEnvCheck();
+    if (state.setupWizard) {
+      state.setupWizard.refresh().catch(() => {});
+    }
 
     const initView = params.get("view") || (params.get("preset") || health.startup_preset ? "run" : "home");
     if (initView === "studio") {
-      document.title = `생성 스튜디오 — AI 버튜버 제작 툴 v${health.version || "2.2.0"}`;
+      document.title = `생성 스튜디오 — AI 버튜버 제작 툴 v${health.version || "2.3.0"}`;
       showView("studio");
       showStudioTab(params.get("tab") || "appearance");
     } else {

@@ -37,6 +37,8 @@ a = Analysis(
         "runtime.lipsync",
         "runtime.presets",
         "runtime.autostart",
+        "runtime.hardware",
+        "runtime.installer",
         "pipeline.live2d_bridge",
         "pipeline.psd_prep",
     ],

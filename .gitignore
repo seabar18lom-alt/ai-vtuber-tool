@@ -6,6 +6,8 @@
 secrets.json
 config/app_config.json
 agent-presets/
+tools/
+components.json
 .rigging_work/
 .backup_prev/
 .update_staging/
@@ -32,6 +34,8 @@ tts_cache/
 build/
 dist/
 *.exe
+AI-VTuber-Tool-Setup.exe
+AI-VTuber-Tool-Setup.exe.sha256
 AI-VTuber-Tool-Windows.zip
 ai-vtuber-tool-*.zip
 ai-vtuber-tool-*.zip.sha256

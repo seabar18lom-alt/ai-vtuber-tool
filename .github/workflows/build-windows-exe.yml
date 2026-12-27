@@ -138,23 +138,69 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item "ai-vtuber-tool-$version.zip", "ai-vtuber-tool-$version.zip.sha256" | Format-List Name, Length
 
+      - name: Build Inno Setup installer (AI-VTuber-Tool-Setup.exe + SHA-256)
+        shell: pwsh
+        run: |
+          $version = "${{ steps.ver.outputs.version }}"
+          $stage = Join-Path (Join-Path $env:RUNNER_TEMP "vtuber-release") "ai-vtuber-tool"
+          if (-not (Test-Path (Join-Path $stage "AI-VTuber-Tool.exe"))) {
+            throw "Staged AI-VTuber-Tool.exe missing at $stage"
+          }
+
+          $iscc = $null
+          $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+          if ($cmd) { $iscc = $cmd.Source }
+          if (-not $iscc) {
+            foreach ($cand in @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            )) {
+              if (Test-Path $cand) { $iscc = $cand; break }
+            }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            foreach ($cand in @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            )) {
+              if (Test-Path $cand) { $iscc = $cand; break }
+            }
+          }
+          if (-not $iscc) { throw "Inno Setup compiler (ISCC.exe) not found" }
+
+          & $iscc "/DAppVersion=$version" "/DStageDir=$stage" "/O." "installer\setup.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if (-not (Test-Path "AI-VTuber-Tool-Setup.exe")) {
+            throw "AI-VTuber-Tool-Setup.exe was not built"
+          }
+          $setupHash = (Get-FileHash -Algorithm SHA256 -Path "AI-VTuber-Tool-Setup.exe").Hash.ToLowerInvariant()
+          "$setupHash  AI-VTuber-Tool-Setup.exe" | Set-Content -Path "AI-VTuber-Tool-Setup.exe.sha256" -Encoding utf8
+          Get-Item "AI-VTuber-Tool-Setup.exe", "AI-VTuber-Tool-Setup.exe.sha256" | Format-List Name, Length
+          Write-Host "SETUP_SHA256=$setupHash"
+
       - name: Build release body (includes sha256 <HEX>)
         shell: pwsh
         run: |
           $version = "${{ steps.ver.outputs.version }}"
           $sha = (Get-Content "ai-vtuber-tool-$version.zip.sha256" -Raw).Trim().Split(" ")[0]
+          $setupSha = (Get-Content "AI-VTuber-Tool-Setup.exe.sha256" -Raw).Trim().Split(" ")[0]
           $lines = @()
           $lines += "## ai-vtuber-tool v$version - Windows build"
           $lines += ""
-          $lines += "- Asset: ai-vtuber-tool-$version.zip (AI-VTuber-Tool.exe + external character-pack & config)"
+          $lines += "- Portable ZIP: ai-vtuber-tool-$version.zip (AI-VTuber-Tool.exe + external character-pack & config)"
           $lines += "- SHA-256: sha256: $sha"
+          $lines += "- Windows Installer: AI-VTuber-Tool-Setup.exe (Inno Setup · runtime / studio component selection)"
+          $lines += "- Installer SHA-256: $setupSha"
           $lines += ""
           $changelog = "CHANGELOG_v$version.md"
           if (Test-Path $changelog) {
             $lines += (Get-Content $changelog -Raw -Encoding utf8)
           }
           $lines | Set-Content -Path "release_body.md" -Encoding utf8
-          Get-Content "release_body.md" -Encoding utf8 | Select-Object -First 10
+          Get-Content "release_body.md" -Encoding utf8 | Select-Object -First 12
 
       - name: Upload Windows EXE release artifact
         uses: actions/upload-artifact@v4
@@ -163,6 +209,8 @@ jobs:
           path: |
             ai-vtuber-tool-${{ steps.ver.outputs.version }}.zip
             ai-vtuber-tool-${{ steps.ver.outputs.version }}.zip.sha256
+            AI-VTuber-Tool-Setup.exe
+            AI-VTuber-Tool-Setup.exe.sha256
 
       - name: Publish GitHub Release v${{ steps.ver.outputs.version }}
         if: startsWith(github.ref, 'refs/tags/v')
@@ -175,5 +223,7 @@ jobs:
           files: |
             ai-vtuber-tool-${{ steps.ver.outputs.version }}.zip
             ai-vtuber-tool-${{ steps.ver.outputs.version }}.zip.sha256
+            AI-VTuber-Tool-Setup.exe
+            AI-VTuber-Tool-Setup.exe.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

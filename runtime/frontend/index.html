@@ -3,19 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI 버튜버 제작 툴 v2.2.0</title>
+  <title>AI 버튜버 제작 툴 v2.3.0</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand" id="brandHomeBtn" title="홈 런처로 이동">
       <span class="brand-dot"></span>
-      <span>AI 버튜버 제작 툴 <small id="appVersionBadge" style="color:#98a2b8;font-weight:500;">v2.2.0</small></span>
+      <span>AI 버튜버 제작 툴 <small id="appVersionBadge" style="color:#98a2b8;font-weight:500;">v2.3.0</small></span>
     </div>
     <div class="top-nav" id="mainTopNav">
       <button class="nav-pill active" data-view="home">🏠 홈</button>
-      <button class="nav-pill" id="navStudioPopupBtn" data-view="studio">🎨 생성 공간</button>
+      <button class="nav-pill" id="navStudioPopupBtn" data-view="studio">🎨 생성 공간 <span id="navStudioNeedBadge" class="badge warn" style="display:none;margin-left:4px;padding:1px 6px;font-size:10.5px;">추가 설치 필요</span></button>
       <button class="nav-pill" data-view="run">▶️ 실행 공간</button>
+      <button class="nav-pill" data-view="wizard">🧙 설치 마법사</button>
       <button class="nav-pill" data-view="settings">⚙️ 설정</button>
     </div>
     <div class="top-actions">
@@ -33,17 +34,27 @@
   </div>
   <div id="partsWarningBanner" class="banner-warn"></div>
 
-  <!-- 1. 홈 런처 (생성 공간 / 실행 공간 분리) -->
+  <!-- 1. 홈 런처 (생성 공간 / 실행 공간 분리 + 사양 진단 배너) -->
   <section id="view-home" class="view-shell active">
     <div class="home-hero">
       <h1>올인원 AI 버튜버 &amp; 에이전트 스튜디오</h1>
       <p>캐릭터 외형·지능을 만드는 <strong>생성 공간</strong>과 저장한 에이전트를 즉시 실행하는 <strong>실행 공간</strong>이 분리되어 있습니다.</p>
     </div>
 
+    <div id="homeHardwareBanner" class="wizard-banner">
+      <div style="font-size:13px;">
+        <strong>🧙 첫 실행 사양 진단 &amp; 원클릭 설치 마법사</strong>
+        <div id="homeHardwareSummary" style="font-size:12px;color:var(--muted);margin-top:2px;">PC 사양(CPU/RAM/GPU/VRAM/디스크)을 확인하는 중...</div>
+      </div>
+      <button id="homeOpenWizardBtn" class="btn primary small" type="button">🧙 사양 진단 &amp; 원클릭 설치</button>
+    </div>
+
+    <div id="homeStudioOnlyNotice" class="info-box" style="max-width:980px;margin:0 auto 14px;display:none;border-color:rgba(251,191,36,0.5);background:rgba(251,191,36,0.08);color:#fde68a;"></div>
+
     <div class="home-cards">
       <button type="button" id="homeOpenStudioCard" class="launcher-card">
         <span class="launcher-icon">🎨</span>
-        <span class="launcher-title">생성 공간 (별도 팝업 스튜디오)</span>
+        <span class="launcher-title">생성 공간 (별도 팝업 스튜디오) <span id="studioNeedInstallBadge" class="badge warn" style="display:none;margin-left:6px;">추가 설치 필요</span></span>
         <span class="launcher-desc">외형 스튜디오(부드러운 보간 애니메이션 · 필수 레이어 체크 · 내장 드로잉/어니언 스킨 · Live2D 자동 리깅)와 지능 스튜디오(페르소나 · 장기 기억 · 지식 문서 · 두뇌 · 목소리 · 권한)를 새 창에서 작업합니다.</span>
         <div class="launcher-tags">
           <span class="badge ok">외형 스튜디오</span>
@@ -555,9 +566,81 @@
     </div>
   </section>
 
+  <!-- 5. 사양 진단 & 화이트리스트 원클릭 자동 설치 마법사 -->
+  <section id="view-wizard" class="view-shell">
+    <div class="panel-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+        <div>
+          <h2>🧙 PC 사양 진단 &amp; 화이트리스트 원클릭 자동 설치</h2>
+          <p class="desc" style="margin-bottom:0;">허용된 공식 화이트리스트(<code>winget</code> ID · 공식 Ollama 모델 태그 · 고정 공식 GitHub HTTPS 저장소)만 안전하게(<code>shell=False</code>) 설치합니다.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="wizardRefreshBtn" class="btn small" type="button">🔄 사양·설치 상태 다시 점검</button>
+          <button id="wizardSelectRecBtn" class="btn small ok" type="button">✨ 추천 구성 자동 선택</button>
+        </div>
+      </div>
+
+      <div id="wizardSpecGrid" class="spec-grid"></div>
+      <div id="wizardRecBox" class="info-box">PC 사양을 분석하는 중...</div>
+
+      <div class="grid-2" style="align-items:end;">
+        <div class="field">
+          <label>Ollama 대화 모델 태그 선택 (화이트리스트 4종)</label>
+          <select id="wizardModelTag">
+            <option value="qwen2.5:3b">qwen2.5:3b (입문 GPU VRAM 4~7GB 권장 · 약 2GB)</option>
+            <option value="llama3.2:3b">llama3.2:3b (입문 GPU 대안 · 약 2GB)</option>
+            <option value="qwen2.5:7b">qwen2.5:7b (중급 GPU VRAM 8~15GB 권장 · 약 4.7GB)</option>
+            <option value="qwen2.5:14b">qwen2.5:14b (고성능 GPU VRAM 16GB+ 권장 · 약 9GB)</option>
+          </select>
+        </div>
+        <div class="field" style="display:flex;flex-direction:row;gap:8px;flex-wrap:wrap;">
+          <button id="wizardStartInstallBtn" class="btn primary" type="button">⬇️ 선택 항목 설치 시작</button>
+          <button id="wizardCancelInstallBtn" class="btn danger" type="button" disabled>⏹️ 중지</button>
+        </div>
+      </div>
+
+      <div id="wizardCatalogList" class="wizard-list"></div>
+      <div id="wizardJobStatus" class="status-line" style="margin-bottom:6px;"></div>
+      <pre id="wizardLogBox" class="rig-log-box">설치할 항목을 선택하고 [선택 항목 설치 시작]을 누르세요.</pre>
+    </div>
+  </section>
+
+  <!-- 외부 오픈소스 도구 3종 설치 전 필수 동의 모달 -->
+  <div id="thirdPartyConsentModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="consentModalTitle">
+    <div class="modal-card">
+      <h2 id="consentModalTitle" style="margin-top:0;color:#fde68a;">⚠️ 외부 오픈소스 도구 설치 전 필수 동의</h2>
+      <p class="desc">선택하신 항목에 제3자 외부 오픈소스 도구가 포함되어 있습니다. 아래 5가지 사항을 확인하고 두 항목에 모두 동의해야 설치가 진행됩니다.</p>
+
+      <div id="consentItemsSummary" style="margin-bottom:10px;"></div>
+
+      <ol class="consent-list">
+        <li><strong>출처:</strong> 위 목록에 표시된 고정 공식 GitHub HTTPS 저장소에서만 내려받습니다(임의 URL 차단).</li>
+        <li><strong>예상 용량 · 저장 위치 · 소요 시간:</strong> 예) <code>GPT-SoVITS</code>는 추론 모델 포함 시 11GB+이며, 외부 도구 설치 시 <strong>최소 15GB 이상 디스크 여유 공간</strong>이 필요합니다. 모든 파일은 앱 폴더 하위 <code>tools/</code>에 저장되며 네트워크에 따라 2~25분 소요됩니다.</li>
+        <li><strong>제3자 오픈소스 및 라이선스:</strong> 해당 도구는 별도의 제3자 오픈소스 프로젝트이며 각 원작자 저장소의 라이선스 정책을 준수해야 합니다.</li>
+        <li><strong>보안 보장:</strong> 모든 실행은 <code>shell=False</code> 및 Windows <code>CREATE_NO_WINDOW</code>로 동작하며, <code>curl | sh</code> / <code>irm | iex</code> 같은 원격 스크립트 파이프 실행을 금지합니다. API 키·개인정보는 외부로 전송하지 않으며 실패 시 기존 <code>config/</code>와 <code>character-pack/</code>을 보존합니다.</li>
+        <li><strong>언제든 간편 제거:</strong> 설치된 외부 도구는 <code>tools/</code> 하위 폴더를 삭제하면 언제든 완전히 제거할 수 있습니다.</li>
+      </ol>
+
+      <label class="consent-check">
+        <input id="consentCheck1" type="checkbox" />
+        <span>위 외부 오픈소스의 출처, 예상 용량, 저장 위치를 확인했습니다.</span>
+      </label>
+      <label class="consent-check">
+        <input id="consentCheck2" type="checkbox" />
+        <span>제3자 라이선스 조건 및 PC 저장 공간 사용에 동의합니다.</span>
+      </label>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+        <button id="consentCancelBtn" class="btn" type="button">취소</button>
+        <button id="consentConfirmBtn" class="btn primary" type="button" disabled>동의하고 설치</button>
+      </div>
+    </div>
+  </div>
+
   <audio id="ttsAudio" style="display:none;"></audio>
   <script src="/static/avatar.js"></script>
   <script src="/static/studio_editor.js"></script>
+  <script src="/static/setup_wizard.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

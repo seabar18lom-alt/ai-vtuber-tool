@@ -38,6 +38,14 @@ from pipeline.psd_prep import (
 )
 from runtime.autostart import configure_autostart, get_autostart_status
 from runtime.brain_router import check_ollama, generate_reply
+from runtime.hardware import detect_hardware_profile
+from runtime.installer import (
+    cancel_install_job,
+    get_install_catalog,
+    get_install_job,
+    inspect_installed_catalog,
+    start_install_job,
+)
 from runtime.lipsync import text_to_visemes
 from runtime.presets import (
     create_preset,
@@ -704,6 +712,72 @@ async def api_set_autostart(req: AutostartConfigRequest):
     except Exception as exc:
         logger.exception("자동 실행 설정 저장 실패")
         raise HTTPException(status_code=500, detail=f"자동 실행 설정 실패: {exc}")
+
+
+# --- v2.3.0 사양 감지 · 추천 · 화이트리스트 원클릭 자동 설치 마법사 ---
+
+
+class SetupInstallRequest(BaseModel):
+    items: List[str]
+    model_tag: str = ""
+    confirmed: bool = False
+    third_party_consent: bool = False
+
+
+@app.get("/api/setup/hardware")
+async def api_setup_hardware():
+    app_dir = resolve_app_dir()
+    hw = await run_in_threadpool(detect_hardware_profile, app_dir)
+    installed = await run_in_threadpool(inspect_installed_catalog, app_dir)
+    return {
+        "ok": True,
+        **hw,
+        "installed_status": installed,
+    }
+
+
+@app.get("/api/setup/catalog")
+async def api_setup_catalog():
+    return await run_in_threadpool(get_install_catalog, resolve_app_dir())
+
+
+@app.post("/api/setup/install")
+async def api_setup_install(req: SetupInstallRequest):
+    try:
+        job = await run_in_threadpool(
+            start_install_job,
+            req.items,
+            model_tag=req.model_tag,
+            confirmed=req.confirmed,
+            third_party_consent=req.third_party_consent,
+            base_dir=resolve_app_dir(),
+        )
+        logger.info("원클릭 설치 작업 시작 job_id=%s items=%s", job["job_id"], job["items"])
+        return {"ok": True, "job": job}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        logger.exception("자동 설치 시작 실패")
+        raise HTTPException(status_code=500, detail=f"설치 시작 실패: {exc}")
+
+
+@app.get("/api/setup/jobs/{job_id}")
+async def api_setup_job_status(job_id: str):
+    job = get_install_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"설치 작업을 찾을 수 없습니다: {job_id}")
+    return {"ok": True, "job": job}
+
+
+@app.post("/api/setup/jobs/{job_id}/cancel")
+async def api_setup_job_cancel(job_id: str):
+    job = await run_in_threadpool(cancel_install_job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"설치 작업을 찾을 수 없습니다: {job_id}")
+    logger.info("자동 설치 취소 요청 job_id=%s status=%s", job_id, job.get("status"))
+    return {"ok": True, "job": job}
 
 
 @app.get("/api/logs/recent")
