@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI-Character-Studio — 그리기 워크벤치</title>
+  <link rel="stylesheet" href="/static/paint.css" />
+</head>
+<body class="paint-body">
+  <header class="p-menubar">
+    <div class="p-brand">🎨 그리기 워크벤치 <small id="paintTitle">—</small></div>
+    <nav class="p-menus" id="paintMenus">
+      <div class="p-menu"><button type="button" class="p-menu-btn">파일</button>
+        <div class="p-dropdown">
+          <button type="button" data-paction="apply-studio">Studio로 반영 (Ctrl+S)</button>
+          <button type="button" data-paction="save-layers">레이어만 저장 (반영 안 함)</button>
+          <button type="button" data-paction="export-png">현재 합성 이미지를 PNG로 내보내기</button>
+          <hr />
+          <button type="button" data-paction="reload-doc">디스크에서 다시 불러오기</button>
+        </div>
+      </div>
+      <div class="p-menu"><button type="button" class="p-menu-btn">편집</button>
+        <div class="p-dropdown">
+          <button type="button" data-paction="undo">↶ 실행 취소 (Ctrl+Z)</button>
+          <button type="button" data-paction="redo">↷ 다시 실행 (Ctrl+Y)</button>
+          <button type="button" data-paction="clear-layer">현재 레이어 지우기</button>
+        </div>
+      </div>
+      <div class="p-menu"><button type="button" class="p-menu-btn">레이어</button>
+        <div class="p-dropdown">
+          <button type="button" data-paction="add-layer">+ 새 레이어</button>
+          <button type="button" data-paction="dup-layer">레이어 복제</button>
+          <button type="button" data-paction="del-layer">레이어 삭제</button>
+          <button type="button" data-paction="layer-up">위로 이동</button>
+          <button type="button" data-paction="layer-down">아래로 이동</button>
+          <button type="button" data-paction="merge-down">아래 레이어와 병합</button>
+        </div>
+      </div>
+      <div class="p-menu"><button type="button" class="p-menu-btn">보기</button>
+        <div class="p-dropdown">
+          <button type="button" data-paction="zoom-in">확대</button>
+          <button type="button" data-paction="zoom-out">축소</button>
+          <button type="button" data-paction="zoom-fit">화면에 맞추기</button>
+          <button type="button" data-paction="zoom-100">100%</button>
+          <button type="button" data-paction="toggle-sym-v">세로 대칭자 켜기/끄기</button>
+          <button type="button" data-paction="toggle-sym-h">가로 대칭자 켜기/끄기</button>
+          <button type="button" data-paction="toggle-flip">좌우 반전 보기</button>
+        </div>
+      </div>
+      <div class="p-menu"><button type="button" class="p-menu-btn">도움말</button>
+        <div class="p-dropdown">
+          <button type="button" data-paction="shortcuts">단축키 안내</button>
+        </div>
+      </div>
+    </nav>
+    <div class="p-menubar-right">
+      <label>파츠 슬롯 <select id="slotSelect" title="편집할 파츠 슬롯"></select></label>
+      <span id="dirtyBadge" class="badge">저장됨</span>
+      <button id="applyStudioBtn" type="button" class="btn primary small">Studio로 반영 ▶</button>
+    </div>
+  </header>
+
+  <div class="p-optionsbar">
+    <button id="undoBtn" type="button" class="btn small" title="Ctrl+Z">↶</button>
+    <button id="redoBtn" type="button" class="btn small" title="Ctrl+Y">↷</button>
+    <span class="p-sep"></span>
+    <span class="opt"><label>크기 <b id="val-size">18</b>px</label><input id="brushSize" type="range" min="1" max="240" value="18" /></span>
+    <span class="opt"><label>불투명 <b id="val-opacity">100</b>%</label><input id="brushOpacity" type="range" min="1" max="100" value="100" /></span>
+    <span class="opt"><label>경도 <b id="val-hardness">85</b>%</label><input id="brushHardness" type="range" min="0" max="100" value="85" /></span>
+    <span class="opt"><label>간격 <b id="val-spacing">8</b>%</label><input id="brushSpacing" type="range" min="1" max="60" value="8" /></span>
+    <span class="opt"><label>스무딩 <b id="val-smoothing">15</b>%</label><input id="brushSmoothing" type="range" min="0" max="95" value="15" /></span>
+    <label class="opt chk" title="펜 태블릿의 필압(pointer pressure)을 굵기·불투명에 반영"><input id="usePressure" type="checkbox" checked /> 필압</label>
+    <span class="p-sep"></span>
+    <button id="symVBtn" type="button" class="btn small">대칭: 세로</button>
+    <button id="symHBtn" type="button" class="btn small">대칭: 가로</button>
+    <span class="p-sep"></span>
+    <span id="zoomLabel" class="opt">100%</span>
+    <button id="zoomOutBtn" type="button" class="btn small">−</button>
+    <button id="zoomInBtn" type="button" class="btn small">+</button>
+    <button id="zoomFitBtn" type="button" class="btn small">맞춤</button>
+    <button id="flipViewBtn" type="button" class="btn small" title="보기만 좌우 반전(그리기 좌표는 자동 보정)">↔ 보기 반전</button>
+  </div>
+
+  <div class="p-main">
+    <!-- 좌: 도구 팔레트 -->
+    <aside class="p-tools" id="toolPalette">
+      <button type="button" class="tool-btn active" data-tool="brush" title="브러시 (B)">✎<span>브러시</span></button>
+      <button type="button" class="tool-btn" data-tool="airbrush" title="에어브러시 (A)">💨<span>에어</span></button>
+      <button type="button" class="tool-btn" data-tool="eraser" title="지우개 (E)">⌫<span>지우개</span></button>
+      <button type="button" class="tool-btn" data-tool="fill" title="채우기 (G)">◪<span>채우기</span></button>
+      <button type="button" class="tool-btn" data-tool="eyedropper" title="스포이트 (I) — Alt 키로도 사용">ʘ<span>스포이트</span></button>
+      <button type="button" class="tool-btn" data-tool="pan" title="손(이동) (H) / Space 드래그">✋<span>손</span></button>
+      <div class="p-tools-hint">B 브러시 · E 지우개 · I 스포이트 · G 채우기<br />[ / ] 브러시 크기 · Space+드래그 팬 · 휠 확대</div>
+    </aside>
+
+    <!-- 중앙: 캔버스 -->
+    <main class="p-canvas-area" id="canvasArea">
+      <div class="p-canvas-stage" id="canvasStage">
+        <canvas id="paintCanvas"></canvas>
+        <div id="symHint" class="p-canvas-overlay"></div>
+      </div>
+      <div id="paintToast" class="p-toast" style="display:none;"></div>
+    </main>
+
+    <!-- 우: 컬러 · 레이어 · 히스토리 -->
+    <aside class="p-right" id="rightDock">
+      <section class="p-panel">
+        <div class="p-panel-title">컬러</div>
+        <div class="p-color-row">
+          <canvas id="colorWheel" width="168" height="168" title="클릭·드래그로 색 선택"></canvas>
+          <div class="p-color-side">
+            <div class="fg-bg">
+              <span class="swatch big" id="fgSwatch" title="전경색"></span>
+              <span class="swatch big" id="bgSwatch" title="배경색"></span>
+              <button id="swapColorsBtn" type="button" class="btn small" title="전경↔배경">⇄</button>
+            </div>
+            <label>밝기 <input id="valueSlider" type="range" min="0" max="100" value="100" /></label>
+            <label>H <input id="hueNum" type="number" min="0" max="360" value="220" /></label>
+            <label>S <input id="satNum" type="number" min="0" max="100" value="85" /></label>
+            <label>V <input id="valNum" type="number" min="0" max="100" value="100" /></label>
+            <input id="hexInput" type="text" value="#4f6df5" maxlength="7" />
+          </div>
+        </div>
+        <div class="p-panel-title small">색상 세트</div>
+        <div id="paletteSwatches" class="p-swatches"></div>
+        <div class="p-panel-title small">최근 색</div>
+        <div id="recentSwatches" class="p-swatches"></div>
+      </section>
+
+      <section class="p-panel p-layers-panel">
+        <div class="p-panel-title">레이어 <span id="layerCountBadge" class="badge">0</span></div>
+        <div class="p-layer-props">
+          <label>혼합 <select id="layerBlend">
+            <option value="normal">표준</option>
+            <option value="multiply">곱하기</option>
+            <option value="screen">스크린</option>
+            <option value="overlay">오버레이</option>
+            <option value="add">추가(add)</option>
+            <option value="darken">어둡게</option>
+            <option value="lighten">밝게</option>
+            <option value="soft_light">소프트라이트</option>
+          </select></label>
+          <label>불투명 <input id="layerOpacity" type="range" min="0" max="100" value="100" /></label>
+        </div>
+        <div class="p-layer-btns">
+          <button id="addLayerBtn" type="button" class="btn small primary" title="새 레이어">+ 추가</button>
+          <button id="dupLayerBtn" type="button" class="btn small" title="복제">복제</button>
+          <button id="delLayerBtn" type="button" class="btn small danger" title="삭제">삭제</button>
+          <button id="layerUpBtn" type="button" class="btn small" title="위로">▲</button>
+          <button id="layerDownBtn" type="button" class="btn small" title="아래로">▼</button>
+          <button id="mergeDownBtn" type="button" class="btn small" title="아래 레이어와 병합">병합▼</button>
+        </div>
+        <div id="layerList" class="p-layer-list"></div>
+      </section>
+
+      <section class="p-panel">
+        <div class="p-panel-title">히스토리</div>
+        <div id="historyList" class="p-history"></div>
+      </section>
+    </aside>
+  </div>
+
+  <footer class="p-statusbar">
+    <span id="stSize">-</span>
+    <span id="stPos">x: - , y: -</span>
+    <span id="stPressure">필압: -</span>
+    <span id="stZoom">100%</span>
+    <span id="stLayers">레이어 0</span>
+    <span id="stStatus" class="grow">불러오는 중...</span>
+  </footer>
+  <script src="/static/paint.js"></script>
+</body>
+</html>

@@ -1,0 +1,89 @@
+﻿; AI-Agent-Runtime v3.0.0 — 초경량 단독 인스톨러 (실행기만 필요한 사람에게 주는 파일)
+; - AI-Agent-Runtime.exe 하나만 설치: %LOCALAPPDATA%\Programs\AI-Agent-Runtime\
+; - 제작툴(AI-Character-Studio)에서 저장한 프리셋 폴더를 읽기 전용으로 열어 카드로 실행한다.
+; - 기본 프리셋 aki(실제 파츠 41장)를 Presets\aki 에 안전 시드(already exists → never overwrite).
+; - 제거 시 Presets\ 와 Runtime\workers\ 기억은 보존한다.
+
+#ifndef AppVersion
+  #define AppVersion "3.0.0"
+#endif
+
+#ifndef RuntimeStageDir
+  #define RuntimeStageDir "..\release_stage\runtime"
+#endif
+
+#define MyAppName "AI-Agent-Runtime"
+#define MyAppExeName "AI-Agent-Runtime.exe"
+#define MyAppPublisher "seabar18lom-alt"
+#define MyAppURL "https://github.com/seabar18lom-alt/ai-vtuber-tool"
+#define PresetsRoot "{localappdata}\AI-VTuber-Tool\Presets"
+
+[Setup]
+AppId={{B4A1E7F2-9D6C-4C8A-8F3B-2E91C5D7A303}
+AppName={#MyAppName}
+AppVersion={#AppVersion}
+AppVerName={#MyAppName} v{#AppVersion}
+AppPublisher={#MyAppPublisher}
+AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}/issues
+AppUpdatesURL={#MyAppURL}/releases
+DefaultDirName={localappdata}\Programs\AI-Agent-Runtime
+DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+OutputBaseFilename=AI-Agent-Runtime-Setup-v{#AppVersion}
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+UninstallDisplayName={#MyAppName}
+UninstallDisplayIcon={app}\{#MyAppExeName}
+CloseApplications=yes
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "바탕화면에 AI-Agent-Runtime 바로가기 만들기"; GroupDescription: "추가 바로가기:"
+
+[Files]
+Source: "{#RuntimeStageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#RuntimeStageDir}\seed\aki\*"; DestDir: "{#PresetsRoot}\aki"; Flags: onlyifdoesntexist uninsneveruninstall ignoreversion recursesubdirs createallsubdirs; Check: IsAkiPresetMissing
+
+[Icons]
+Name: "{autoprograms}\{#MyAppName}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{autoprograms}\{#MyAppName}\{#MyAppName} 제거"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\{#MyAppExeName}"; Description: "{#MyAppName} 지금 실행"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+Type: files; Name: "{app}\components.json"
+Type: filesandordirs; Name: "{app}\logs"
+; 주의: %LOCALAPPDATA%\AI-VTuber-Tool\Presets 와 Runtime\workers(기억) 는 나열하지 않는다 → 제거 후에도 보존.
+
+[Code]
+function IsAkiPresetMissing(): Boolean;
+begin
+  Result := not FileExists(ExpandConstant('{#PresetsRoot}\aki\preset.json'));
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  JsonContent: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    ForceDirectories(ExpandConstant('{#PresetsRoot}'));
+    JsonContent :=
+      '{' + #13#10 +
+      '  "version": "{#AppVersion}",' + #13#10 +
+      '  "product": "runtime",' + #13#10 +
+      '  "runtime": true,' + #13#10 +
+      '  "studio": false' + #13#10 +
+      '}' + #13#10;
+    SaveStringToFile(ExpandConstant('{app}\components.json'), JsonContent, False);
+  end;
+end;

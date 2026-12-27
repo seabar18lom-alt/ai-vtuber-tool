@@ -198,7 +198,7 @@ def _extract_valid_digest_sha(raw_digest: Any) -> str:
     return ""
 
 
-def _parse_manifest(data: Dict[str, Any], current_version: str) -> UpdateInfo:
+def _parse_manifest(data: Dict[str, Any], current_version: str, asset_prefix: str = "") -> UpdateInfo:
     if "version" in data and "download_url" in data:
         latest = str(data.get("version", "")).strip()
         url = str(data.get("download_url", "")).strip()
@@ -223,11 +223,13 @@ def _parse_manifest(data: Dict[str, Any], current_version: str) -> UpdateInfo:
             for asset in (data.get("assets") or [])
             if isinstance(asset, dict) and str(asset.get("name", "")).lower().endswith(".zip")
         ]
+        prefix = str(asset_prefix or "").strip().lower()
+        prefixes = (prefix,) if prefix else ("ai-vtuber-tool", "ai_vtuber_tool")
         chosen_asset = next(
             (
                 a
                 for a in zip_assets
-                if str(a.get("name", "")).lower().startswith(("ai-vtuber-tool", "ai_vtuber_tool"))
+                if str(a.get("name", "")).lower().startswith(prefixes)
             ),
             zip_assets[0] if zip_assets else None,
         )
@@ -285,7 +287,7 @@ def check_for_update(
         raise _format_http_error_ko(exc, "확인", token_env=token_env) from exc
     if not isinstance(data, dict):
         raise UpdateError("업데이트 응답이 JSON 객체가 아닙니다.")
-    return _parse_manifest(data, current_version)
+    return _parse_manifest(data, current_version, asset_prefix=str(cfg.get("asset_prefix") or ""))
 
 
 def download_update_zip(
@@ -603,7 +605,8 @@ def perform_update(
         if frozen:
             staging = target_dir / ".update_staging"
             extract_zip_to_staging(zip_path, staging, upd.sha256, preserve_paths=preserve_paths)
-            bat_path = write_updater_bat(target_dir, staging, backup_dir_name=backup_dir_name)
+            exe_name = str((updater_cfg or {}).get("exe_name") or "AI-VTuber-Tool.exe")
+            bat_path = write_updater_bat(target_dir, staging, exe_name=exe_name, backup_dir_name=backup_dir_name)
             popen = launcher or subprocess.Popen
             kwargs: Dict[str, Any] = {"cwd": str(target_dir)}
             if sys.platform == "win32":

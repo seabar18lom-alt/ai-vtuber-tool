@@ -53,3 +53,11 @@ release_pkg/
 Thumbs.db
 .vscode/
 .idea/
+
+# --- v3.0.0 release artifacts / seed outputs (CI에서 생성) ---
+AI-Character-Studio-Portable-*.zip*
+AI-Agent-Runtime-Portable-*.zip*
+AI-VTuber-Tool-Setup-v*.exe*
+AI-Agent-Runtime-Setup-v*.exe*
+seed_out/
+seed_presets/

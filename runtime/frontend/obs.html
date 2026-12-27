@@ -13,12 +13,18 @@
   <script src="/static/avatar.js"></script>
   <script>
     const params = new URLSearchParams(location.search);
-    const packId = params.get("pack") || "aki";
+    const packId = params.get("pack") || params.get("preset") || "aki";
     const renderer = new window.AvatarRenderer(document.getElementById("obsCanvas"), { transparent: true });
     let lastVisemes = [];
     async function loadInitial() {
-      const res = await fetch(`/api/packs/${encodeURIComponent(packId)}`);
-      if (res.ok) renderer.setPack(await res.json());
+      // v3.0.0 Runtime 워커: /api/preset-pack (자기 프리셋 1개) · 레거시: /api/packs/{id}
+      let res = await fetch("/api/preset-pack");
+      if (!res.ok) res = await fetch(`/api/packs/${encodeURIComponent(packId)}`);
+      if (res.ok) {
+        const pack = await res.json();
+        if (!pack.parts_status) pack.parts_status = { has_cut_pack: false, files: {} };
+        renderer.setPack(pack);
+      }
     }
     function connectWS() {
       const proto = location.protocol === "https:" ? "wss" : "ws";

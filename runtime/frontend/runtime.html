@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI-Agent-Runtime v3.0.0 — 실행기</title>
+  <link rel="stylesheet" href="/runtime.css" />
+</head>
+<body class="rt-body">
+  <header class="rt-topbar">
+    <div class="rt-brand"><span class="rt-dot"></span> AI-Agent-Runtime <small>v3.0.0</small></div>
+    <div class="rt-folder" title="프리셋 폴더 (제작툴 AI-Character-Studio 가 저장한 폴더를 읽기 전용으로 봅니다)">
+      <span class="rt-muted">프리셋 폴더</span>
+      <code id="presetsDirLabel">-</code>
+      <button id="copyDirBtn" type="button" class="btn small">경로 복사</button>
+    </div>
+    <div class="rt-top-actions">
+      <span id="healthBadge" class="badge">연결 중...</span>
+      <button id="refreshBtn" type="button" class="btn small">🔄 새로고침</button>
+      <button id="settingsBtn" type="button" class="btn small">⚙️ 설정</button>
+    </div>
+  </header>
+
+  <div id="banner" class="rt-banner" style="display:none;"></div>
+
+  <section class="rt-resourcebar" id="resourceBar">
+    <div class="rt-stat" id="statRam"><span>RAM</span><b>-</b><small>-</small></div>
+    <div class="rt-stat" id="statVram"><span>VRAM</span><b>-</b><small>-</small></div>
+    <div class="rt-stat" id="statRunning"><span>실행 중</span><b>0</b><small>-</small></div>
+    <div class="rt-stat" id="statShared"><span>공유 서버</span><b>Ollama / SoVITS</b><small>-</small></div>
+    <div class="rt-stat wide" id="statWake"><span>호출어 활성</span><b>-</b><small>동시 실행 중 호출어는 기본 1개만</small></div>
+    <div class="rt-level" id="levelDot" title="자원 여유 신호등">여유 충분</div>
+  </section>
+
+  <main class="rt-main">
+    <div class="rt-section-head">
+      <div>
+        <h2>프리셋 카드</h2>
+        <p class="rt-muted">카드를 눌러 <b>실행</b>하거나, 여러 카드를 체크해 <b>동시 실행</b>할 수 있습니다. 프리셋 편집은 <code>AI-Character-Studio</code>(제작툴)에서 하고 저장하면 여기에 바로 나타납니다.</p>
+      </div>
+      <div class="rt-bulk">
+        <span id="selectedCount" class="rt-muted">선택 0개</span>
+        <button id="startSelectedBtn" type="button" class="btn primary small" disabled>▶ 선택 프리셋 동시 실행</button>
+        <button id="stopAllBtn" type="button" class="btn danger small" disabled>⏹ 모두 중지</button>
+        <button id="seedBtn" type="button" class="btn small">기본 아키 프리셋 시드</button>
+      </div>
+    </div>
+    <div id="cardsGrid" class="rt-grid"></div>
+    <div id="emptyHint" class="rt-empty" style="display:none;">
+      <b>아직 프리셋이 없습니다.</b>
+      <p>제작툴(<code>AI-Character-Studio.exe</code>)에서 프리셋을 저장하거나, <code>기본 아키 프리셋 시드</code>를 눌러 내장 아키(파츠 41장)를 기본 프리셋으로 만드세요.</p>
+    </div>
+
+    <section class="rt-running" id="runningPanel">
+      <h3>실행 중인 워커</h3>
+      <div id="runningList" class="rt-running-list"></div>
+    </section>
+
+    <section class="rt-preview-wrap" id="previewWrap" style="display:none;">
+      <div class="rt-preview-head">
+        <b id="previewTitle">OBS 미리보기</b>
+        <span id="previewUrl" class="rt-muted"></span>
+        <button id="closePreviewBtn" type="button" class="btn small">닫기</button>
+      </div>
+      <iframe id="previewFrame" title="OBS 미리보기" allow="autoplay"></iframe>
+    </section>
+  </main>
+
+  <!-- 대화 테스트 드로어 -->
+  <aside class="rt-chat" id="chatPanel" style="display:none;">
+    <div class="rt-chat-head">
+      <b id="chatTitle">대화 테스트</b>
+      <button id="closeChatBtn" type="button" class="btn small">닫기</button>
+    </div>
+    <div id="chatLog" class="rt-chat-log"></div>
+    <div class="rt-chat-input">
+      <input id="chatInput" type="text" placeholder="말을 걸어 보세요 (예: 안녕 아키)" />
+      <button id="chatSendBtn" type="button" class="btn primary small">보내기</button>
+    </div>
+    <div id="chatNotice" class="rt-muted small"></div>
+    <audio id="chatAudio" style="display:none;"></audio>
+  </aside>
+
+  <!-- 동시 실행 자원 경고 모달 -->
+  <div id="resourceModal" class="rt-modal" style="display:none;" role="dialog" aria-modal="true">
+    <div class="rt-modal-card">
+      <h2 id="resModalTitle">⚠️ 동시 실행 자원 확인</h2>
+      <div id="resModalBody"></div>
+      <div class="rt-modal-actions">
+        <button id="resModalCancel" type="button" class="btn">취소</button>
+        <button id="resModalConfirm" type="button" class="btn primary">그래도 실행</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 설정 드로어 -->
+  <div id="settingsModal" class="rt-modal" style="display:none;" role="dialog" aria-modal="true">
+    <div class="rt-modal-card wide">
+      <h2>⚙️ 실행기 설정</h2>
+      <section>
+        <h4>프리셋 폴더</h4>
+        <div class="rt-row">
+          <input id="settingsPresetsDir" type="text" placeholder="예: %LOCALAPPDATA%\\AI-VTuber-Tool\\Presets" />
+          <button id="savePresetsDirBtn" type="button" class="btn small primary">변경</button>
+        </div>
+        <div id="settingsDirNote" class="rt-muted small"></div>
+      </section>
+      <section>
+        <h4>공유 서버 (프리셋마다 중복 기동하지 않습니다)</h4>
+        <div class="rt-row">
+          <label>Ollama <input id="settingsOllama" type="text" placeholder="http://127.0.0.1:11434" /></label>
+          <label>GPT-SoVITS <input id="settingsSovits" type="text" placeholder="http://127.0.0.1:9880" /></label>
+          <button id="saveSharedBtn" type="button" class="btn small primary">저장</button>
+        </div>
+      </section>
+      <section>
+        <h4>PC 시작 시 자동 실행 (실행기 전용 · 비관리자 HKCU Run)</h4>
+        <div class="rt-row wrap">
+          <label class="rt-check"><input id="autoEnabled" type="checkbox" /> 자동 실행 켜기</label>
+          <label>시작 프리셋 <select id="autoPresetId"><option value="">(선택 안 함 — 목록만 열기)</option></select></label>
+          <label class="rt-check"><input id="autoMinimized" type="checkbox" /> 최소화로 조용히 시작</label>
+          <button id="saveAutostartBtn" type="button" class="btn small primary">자동 실행 저장</button>
+        </div>
+        <div id="autostartNote" class="rt-muted small"></div>
+      </section>
+      <section>
+        <h4>업데이트 (SHA-256 검증)</h4>
+        <div class="rt-row">
+          <button id="checkUpdateBtn" type="button" class="btn small">업데이트 확인</button>
+          <span id="updateNote" class="rt-muted small"></span>
+        </div>
+      </section>
+      <div class="rt-modal-actions">
+        <button id="settingsCloseBtn" type="button" class="btn primary">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/runtime.js"></script>
+</body>
+</html>

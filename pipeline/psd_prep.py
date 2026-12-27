@@ -29,7 +29,7 @@ from pipeline.live2d_bridge import (
     validate_pipeline_config_updates,
     validate_source_path,
 )
-from runtime.paths import resolve_app_dir, subprocess_no_window_kwargs
+from runtime.paths import resolve_app_dir, resolve_packs_root, subprocess_no_window_kwargs
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MAX_FRAME_PNG_BYTES = 10 * 1024 * 1024  # 10 MB
@@ -122,7 +122,7 @@ def decode_png_base64(data_url_or_b64: str, *, max_bytes: int = MAX_FRAME_PNG_BY
 def _resolve_pack_appearance_dir(pack_id: str, base_dir: Path | None = None) -> Tuple[str, Path, Path]:
     pid = validate_pack_id(pack_id)
     app_dir = Path(base_dir).resolve() if base_dir else resolve_app_dir()
-    packs_root = (app_dir / "character-pack").resolve()
+    packs_root = resolve_packs_root(app_dir)
     pack_dir = (packs_root / pid).resolve()
     try:
         pack_dir.relative_to(packs_root)

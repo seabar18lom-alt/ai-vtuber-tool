@@ -79,10 +79,12 @@ from runtime.pack_loader import (
 )
 from runtime.paths import (
     APP_VERSION,
+    app_product,
     load_app_config,
     read_recent_logs,
     resolve_app_dir,
     resolve_bundle_dir,
+    resolve_packs_root,
     save_app_config,
     setup_file_logging,
 )
@@ -153,10 +155,17 @@ async def global_exception_handler(request: Request, exc: Exception):
 class ConnectionManager:
     def __init__(self) -> None:
         self.active: List[WebSocket] = []
+        self.loop = None
 
     async def connect(self, ws: WebSocket) -> None:
         await ws.accept()
         self.active.append(ws)
+        try:
+            import asyncio
+
+            self.loop = asyncio.get_running_loop()
+        except Exception:
+            pass
 
     def disconnect(self, ws: WebSocket) -> None:
         if ws in self.active:
@@ -172,6 +181,19 @@ class ConnectionManager:
                 dead.append(ws)
         for ws in dead:
             self.disconnect(ws)
+
+    def broadcast_threadsafe(self, message: Dict[str, Any]) -> bool:
+        """Watcher 스레드(PSD 감시·그리기 반영)에서 WebSocket 클라이언트로 이벤트를 보낸다."""
+        loop = self.loop
+        if loop is None or loop.is_closed():
+            return False
+        try:
+            import asyncio
+
+            asyncio.run_coroutine_threadsafe(self.broadcast(message), loop)
+            return True
+        except Exception:
+            return False
 
 
 ws_manager = ConnectionManager()
@@ -284,6 +306,25 @@ class AutostartConfigRequest(BaseModel):
 
 @app.get("/")
 async def index():
+    # v3.0.0: Studio 진입점(VTUBER_UI=studio)은 도킹형 전문 제작툴 셸(studio.html)을 최상위로 제공한다.
+    if os.environ.get("VTUBER_UI", "").strip().lower() == "studio":
+        studio_page = FRONTEND_DIR / "studio.html"
+        if studio_page.is_file():
+            return FileResponse(str(studio_page))
+    return FileResponse(str(FRONTEND_DIR / "index.html"))
+
+
+@app.get("/paint")
+async def paint_workbench_view():
+    """Studio 그리기 워크벤치 별도 최상위 창(paint.html)."""
+    paint_page = FRONTEND_DIR / "paint.html"
+    if not paint_page.is_file():
+        raise HTTPException(status_code=404, detail="그리기 워크벤치 페이지를 찾을 수 없습니다.")
+    return FileResponse(str(paint_page))
+
+
+@app.get("/legacy")
+async def legacy_view():
     return FileResponse(str(FRONTEND_DIR / "index.html"))
 
 
@@ -306,14 +347,15 @@ async def serve_pack_asset(pack_id: str, asset_path: str):
     if rel.suffix.lower() not in ALLOWED_ASSET_EXTS:
         raise HTTPException(status_code=403, detail="허용되지 않은 파일 형식입니다.")
 
-    packs_root = resolve_app_dir() / "character-pack"
-    if not (packs_root / pid).exists():
+    packs_root = resolve_packs_root(resolve_app_dir())
+    if not (packs_root / pid).exists() and (PACKS_DIR / pid).exists():
         packs_root = PACKS_DIR
     base_dir = (packs_root / pid / "appearance").resolve()
     target = (packs_root / pid / rel).resolve()
     if base_dir not in target.parents or not target.is_file():
         raise HTTPException(status_code=404, detail="파츠 파일을 찾을 수 없습니다.")
-    return FileResponse(str(target))
+    # v3.0.0: 그리기 워크벤치·PSD 리로드 직후 즉시 갱신되도록 브라우저 캐시를 금지한다.
+    return FileResponse(str(target), headers={"Cache-Control": "no-store, max-age=0"})
 
 
 @app.get("/api/health")
@@ -324,6 +366,8 @@ async def api_health():
     return {
         "status": "ok",
         "version": APP_VERSION,
+        "product": app_product(),
+        "ui": os.environ.get("VTUBER_UI", "legacy"),
         "port": int(os.environ.get("VTUBER_PORT", str(cfg.get("port", 8765)))),
         "default_pack": os.environ.get("VTUBER_DEFAULT_PACK", str(cfg.get("default_pack", "aki"))),
         "text_only": os.environ.get("VTUBER_TEXT_ONLY") == "1",
@@ -1234,3 +1278,12 @@ async def ws_endpoint(websocket: WebSocket):
                 pass
     except WebSocketDisconnect:
         ws_manager.disconnect(websocket)
+
+
+# --- v3.0.0 Studio 전용 라우터 (공용 프리셋 저장소·그리기 워크벤치·PSD 감시) ---
+try:  # Studio(제작툴) 진입점에만 함께 로드된다. Runtime(AI-Agent-Runtime.exe)은 이 모듈을 쓰지 않는다.
+    from studio.studio_api import router as _studio_router  # noqa: E402
+
+    app.include_router(_studio_router)
+except Exception as _studio_import_exc:  # pragma: no cover - 레거시 단독 실행 호환
+    logger.warning("Studio v3 라우터를 불러오지 못했습니다(레거시 기능만 동작): %s", _studio_import_exc)

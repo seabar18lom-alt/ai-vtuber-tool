@@ -16,10 +16,15 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from pipeline.live2d_bridge import FORBIDDEN_CONFIG_KEYS, SECRET_VALUE_PATTERNS, validate_pack_id
+from shared.safety import (
+    FORBIDDEN_CONFIG_KEYS,
+    PRESET_ID_PATTERN,
+    SECRET_VALUE_PATTERNS,
+    validate_pack_id,
+    validate_preset_id as _shared_validate_preset_id,
+)
 from runtime.paths import resolve_app_dir
 
-PRESET_ID_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 VALID_PRESET_MODES = {"headless", "vtuber"}
 VALID_BRAIN_PROVIDERS = {"ollama", "hybrid", "api", "offline"}
 VALID_VOICE_PROVIDERS = {"edge_tts", "browser", "melotts", "gptsovits", "silent"}
@@ -47,13 +52,7 @@ def _now_iso() -> str:
 
 def validate_preset_id(preset_id: str) -> str:
     """경로 트래버설 및 특수문자가 포함된 preset_id를 즉시 차단한다."""
-    raw = str(preset_id or "").strip()
-    if not raw or not PRESET_ID_PATTERN.fullmatch(raw):
-        raise ValueError(
-            f"유효하지 않은 프리셋 ID입니다: {preset_id!r} "
-            "(영문·숫자·밑줄·하이픈 1~64자만 허용되며 경로 이동 문자는 차단됩니다.)"
-        )
-    return raw.lower()
+    return _shared_validate_preset_id(preset_id)
 
 
 def _assert_no_raw_secrets(obj: Any, path: str = "preset") -> None:

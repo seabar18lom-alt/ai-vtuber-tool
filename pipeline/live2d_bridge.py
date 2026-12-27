@@ -30,8 +30,16 @@ from runtime.paths import (
     load_app_config,
     resolve_app_dir,
     resolve_bundle_dir,
+    resolve_packs_root,
     save_app_config,
     subprocess_no_window_kwargs,
+)
+from shared.safety import (
+    FORBIDDEN_CONFIG_KEYS,
+    FORBIDDEN_SHELL_TOKENS,
+    PACK_ID_PATTERN,
+    SECRET_VALUE_PATTERNS,
+    validate_pack_id as _shared_validate_pack_id,
 )
 
 logger = logging.getLogger("vtuber.live2d_bridge")
@@ -50,21 +58,9 @@ VALID_MODES = {
     "live2d-from-image+psd2live": "live2d-from-image + psd2live",
 }
 
-FORBIDDEN_CONFIG_KEYS = {
-    "api_key",
-    "token",
-    "github_token",
-    "secret",
-    "password",
-    "passwd",
-    "auth",
-    "authorization",
-    "bearer",
-    "credential",
-    "credentials",
-}
+FORBIDDEN_CONFIG_KEYS = FORBIDDEN_CONFIG_KEYS
 
-FORBIDDEN_SHELL_TOKENS = ("&&", "||", ";", "|", "`", "$(", ">", "<", "\n", "\r", "\x00")
+FORBIDDEN_SHELL_TOKENS = FORBIDDEN_SHELL_TOKENS
 
 FORBIDDEN_EXECUTABLES = {
     "cmd",
@@ -106,16 +102,9 @@ FORBIDDEN_EXECUTABLES = {
     "netcat",
 }
 
-SECRET_VALUE_PATTERNS = [
-    re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{12,}\b"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{12,}\b"),
-    re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"\bBearer\s+[A-Za-z0-9._-]{12,}\b", re.IGNORECASE),
-]
+SECRET_VALUE_PATTERNS = SECRET_VALUE_PATTERNS
 
-PACK_ID_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+PACK_ID_PATTERN = PACK_ID_PATTERN
 
 
 class RiggingError(RuntimeError):
@@ -223,12 +212,7 @@ def _normalize_args_template(raw: Any, field_name: str) -> List[str]:
 
 def validate_pack_id(pack_id: str) -> str:
     """경로 트래버설·특수문자가 포함된 pack_id를 즉시 차단하고 정규화된 ID를 반환한다."""
-    raw = str(pack_id or "").strip()
-    if not raw or not PACK_ID_PATTERN.fullmatch(raw):
-        raise ValueError(
-            f"유효하지 않은 캐릭터 팩 ID입니다: {pack_id!r} (영문·숫자·밑줄·하이픈만 허용되며 경로 이동 문자는 차단됩니다.)"
-        )
-    return raw.lower()
+    return _shared_validate_pack_id(pack_id)
 
 
 def normalize_mode(mode: str) -> str:
@@ -659,7 +643,7 @@ def deploy_live2d_atomically(
     """
     pid = validate_pack_id(pack_id)
     app_dir = Path(base_dir).resolve() if base_dir else resolve_app_dir()
-    packs_root = (app_dir / "character-pack").resolve()
+    packs_root = resolve_packs_root(app_dir)
     pack_dir = (packs_root / pid).resolve()
     try:
         pack_dir.relative_to(packs_root)
@@ -1167,7 +1151,7 @@ def start_rigging_job(
     norm_mode = normalize_mode(mode)
     app_dir = Path(base_dir).resolve() if base_dir else resolve_app_dir()
 
-    pack_dir = (app_dir / "character-pack" / pid).resolve()
+    pack_dir = (resolve_packs_root(app_dir) / pid).resolve()
     if not pack_dir.exists() or not pack_dir.is_dir():
         raise ValueError(f"캐릭터 팩을 찾을 수 없습니다: {pid}")
 
@@ -1259,7 +1243,7 @@ def inspect_pipeline_readiness(pack_id: str = "aki", base_dir: Path | None = Non
     pid = validate_pack_id(pack_id)
     app_dir = Path(base_dir).resolve() if base_dir else resolve_app_dir()
     tools = check_rigging_tools(app_dir)
-    pack_dir = app_dir / "character-pack" / pid
+    pack_dir = resolve_packs_root(app_dir) / pid
     app_sub = pack_dir / "appearance"
     parts_dir = app_sub / "parts"
     live2d_dir = app_sub / "live2d"

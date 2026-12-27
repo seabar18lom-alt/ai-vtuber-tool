@@ -9,12 +9,17 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List
 
-from runtime.paths import resolve_app_dir
+from runtime.paths import resolve_app_dir, resolve_packs_root
 
 ROOT_DIR = resolve_app_dir()
 PACKS_DIR = ROOT_DIR / "character-pack"
 PACKS_DIR.mkdir(parents=True, exist_ok=True)
 logger = logging.getLogger("vtuber.pack")
+
+
+def _packs_dir(base_dir: Path | None = None) -> Path:
+    """v3.0.0: AI_VTUBER_PACKS_ROOT(Studio 작업 사본) > <base_dir>/character-pack."""
+    return resolve_packs_root(base_dir)
 
 API_KEY_MASK = "***SET***"
 
@@ -79,7 +84,7 @@ def inspect_appearance_parts(pack_id: str, base_dir: Path | None = None) -> Dict
       `rigging.json` 의 `cut_parts_mapping` 핵심 슬롯(CORE_RENDER_SLOTS)이 모두 존재할 때 `has_cut_pack=True` 로 판정한다.
     """
     pid = safe_pack_id(pack_id)
-    packs_root = (Path(base_dir).resolve() / "character-pack") if base_dir else PACKS_DIR
+    packs_root = _packs_dir(base_dir)
     app_dir = packs_root / pid / "appearance"
     parts_dir = app_dir / "parts"
 
@@ -151,7 +156,10 @@ def inspect_appearance_parts(pack_id: str, base_dir: Path | None = None) -> Dict
 
 def list_packs() -> List[Dict[str, Any]]:
     packs: List[Dict[str, Any]] = []
-    for item in sorted(PACKS_DIR.iterdir()):
+    packs_root = _packs_dir()
+    if not packs_root.is_dir():
+        return packs
+    for item in sorted(packs_root.iterdir()):
         if item.is_dir() and (item / "character.json").exists():
             char = _read_json(item / "character.json", {})
             packs.append({
@@ -164,14 +172,21 @@ def list_packs() -> List[Dict[str, Any]]:
 
 def get_pack(pack_id: str) -> Dict[str, Any]:
     pid = safe_pack_id(pack_id)
-    pdir = PACKS_DIR / pid
+    pdir = _packs_dir() / pid
     if not pdir.exists():
         raise FileNotFoundError(f"캐릭터 팩을 찾을 수 없습니다: {pid} (위치: {pdir})")
 
-    character = _read_json(pdir / "character.json", {"id": pid, "display_name": pid})
+    # v3.0.0: 공용 프리셋 폴더(작업 사본)는 character.json/brain.json 이 brain/ 아래에 있을 수 있다.
+    if (pdir / "character.json").is_file():
+        character = _read_json(pdir / "character.json", {"id": pid, "display_name": pid})
+    else:
+        character = _read_json(pdir / "brain" / "character.json", {"id": pid, "display_name": pid})
     appearance = _read_json(pdir / "appearance" / "rigging.json", {})
     voice = _read_json(pdir / "voice" / "voice.json", {})
-    brain = _read_json(pdir / "brain.json", {})
+    if (pdir / "brain.json").is_file():
+        brain = _read_json(pdir / "brain.json", {})
+    else:
+        brain = _read_json(pdir / "brain" / "brain.json", {})
     memory = _read_json(pdir / "memory" / "memory.json", {"summary": "", "user_notes": [], "history": []})
     parts_status = inspect_appearance_parts(pid)
 
@@ -195,7 +210,7 @@ def save_pack_section(
 ) -> Dict[str, Any]:
     """Bug #7 & #8: 클라이언트 저장 시 서버의 최신 history/daily_usage/마스킹된 api_key를 보존합니다."""
     pid = safe_pack_id(pack_id)
-    pdir = PACKS_DIR / pid
+    pdir = _packs_dir() / pid
     pdir.mkdir(parents=True, exist_ok=True)
     mapping = {
         "character": pdir / "character.json",
@@ -232,10 +247,11 @@ def save_pack_section(
 
 def create_pack(pack_id: str, display_name: str, clone_from: str = "aki") -> Dict[str, Any]:
     pid = safe_pack_id(pack_id)
-    target = PACKS_DIR / pid
+    packs_root = _packs_dir()
+    target = packs_root / pid
     if target.exists():
         raise ValueError(f"이미 존재하는 캐릭터 팩 ID입니다: {pid}")
-    src = PACKS_DIR / safe_pack_id(clone_from)
+    src = packs_root / safe_pack_id(clone_from)
     if src.exists():
         shutil.copytree(src, target, ignore=shutil.ignore_patterns("parts", "custom"))
     else:
@@ -254,7 +270,7 @@ def create_pack(pack_id: str, display_name: str, clone_from: str = "aki") -> Dic
 
 def export_pack_zip(pack_id: str) -> bytes:
     pid = safe_pack_id(pack_id)
-    pdir = PACKS_DIR / pid
+    pdir = _packs_dir() / pid
     if not pdir.exists():
         raise FileNotFoundError(pid)
     buf = io.BytesIO()

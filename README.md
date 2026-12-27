@@ -1,27 +1,53 @@
-# AI 버튜버 제작 툴 v2.4.0 (0단계 실행 패키지 + 단일 `.exe` 패키징 구조)
+# AI 버튜버 제작 툴 v3.0.0 — AI-Character-Studio + AI-Agent-Runtime (2분리 구조)
 
-일러스트 파츠·목소리·성격·두뇌 방식을 캐릭터 팩(`character-pack/`)으로 분리해 갈아끼울 수 있는 **범용 AI 버튜버 제작 툴 & 실행 에이전트**입니다.
+**만드는 프로그램(제작툴)** 과 **실행하는 프로그램(실행기)** 이 완전히 분리된 두 개의 Windows 프로그램입니다.
+v2.4.0 의 기능(아키 실제 파츠 41장·자동 파츠 분할/AI 시트/ZIP 매핑·Live2D 리깅 브리지·설치 마법사·자동 업데이트·무콘솔 로깅)을
+모두 이어받았습니다.
 
-## v2.4.0 — 자동 파츠 생성 · 자동 배치
-- **아키 실제 파츠 기본 번들**: `character-pack/aki/appearance/parts/aki-live2d-parts-cut-common/` 41장이 기본 포함되어 실행 공간·외형 스튜디오에서 바로 실제 아키 파츠로 렌더됩니다.
-- **생성 공간 > 외형 스튜디오 > 0) ✨ 자동 파츠 생성 · 자동 배치** 카드:
-  1. 파츠 시트 이미지(PNG/JPG) 자동 분할 → 슬롯 배치 (로컬·무료)
-  2. 캐릭터 설명 → AI 파츠 시트 생성(환경변수 `VTUBER_IMAGE_API_KEY` 또는 `GEMINI_API_KEY`) → 자동 배치
-  3. 잘라 둔 파츠 ZIP 자동 인식 배치
-- 실패(키 없음·할당량 초과·컷 수 불일치)는 숨기지 않고 그대로 표시하며 가짜 파츠는 만들지 않습니다. 자세한 내용은 `CHANGELOG_v2.4.0.md` · `TEST_CHECKLIST_5MIN.md`.
+## 설치 (Windows 11)
+- **`AI-VTuber-Tool-Setup-v3.0.0.exe`** (통합 설치): 두 프로그램과 기본 프리셋 `aki` 를 한 번에 설치합니다.
+  - `%LOCALAPPDATA%\Programs\AI-Character-Studio\AI-Character-Studio.exe` — 모습·AI 제작용 툴
+  - `%LOCALAPPDATA%\Programs\AI-Agent-Runtime\AI-Agent-Runtime.exe` — 만든 프리셋을 불러와 실행하는 초경량 실행기
+  - 시작 메뉴/바탕화면 바로가기 2개 · 관리자 권한 불필요 · 제거해도 `Presets\` 와 `Runtime\workers\` 기억은 보존
+- **`AI-Agent-Runtime-Setup-v3.0.0.exe`**: 실행기만 필요한 사람에게 주는 초경량 단독 설치 파일.
+- 포터블 ZIP 2종(`AI-Character-Studio-Portable-v3.0.0.zip`, `AI-Agent-Runtime-Portable-v3.0.0.zip`)과 `.sha256` 도 같은 Release 에 있습니다.
 
-## 빠른 실행법 (Windows 11)
-1. **`install.bat`** 더블클릭 → Python 3.11(`py -3.11` 우선) 확인, `.venv` 생성, 고정 패키지(`edge-tts==7.4.2` 포함) 설치
-2. **(무료 로컬 AI 대화용 · 최초 1회)** [Ollama](https://ollama.com) 설치 후 터미널에서 모델 다운로드(약 4.7GB):
-   ```bat
-   ollama pull qwen2.5:7b
-   ```
-   *(Ollama가 없어도 오프라인 테스트 모드로 즉시 실행됩니다.)*
-3. **`run.bat`** 더블클릭 → 환경 점검 통과 후 자동으로 **`http://127.0.0.1:8765`** 오픈 (OBS 브라우저 소스: `http://127.0.0.1:8765/obs?pack=aki`)
+## 사용 흐름
+1. **AI-Character-Studio** 를 엽니다 → 기본 프리셋 `아키(Aki)` 가 열립니다(첫 실행 시 내장 파츠 41장으로 자동 시드).
+2. 왼쪽 **계층(파츠)** 에서 파츠를 고르고 → **🎨 그리기 창 열기** 로 별도 최상위 **그리기 워크벤치** 창을 띄웁니다
+   (컬러 휠·팔레트·브러시/에어브러시/지우개/채우기/스포이트·필압·스무딩·레이어 α잠금/클리핑/블렌드·대칭자·Undo/Redo).
+   `Studio로 반영 ▶`(Ctrl+S) → Studio 뷰포트에 즉시 반영됩니다.
+3. 하단 도크의 **자동 파츠·PSD**(시트 자동 분할·AI 시트 생성·ZIP 배치·체크리스트), **리깅 파이프라인**(psd2live 외부 CLI),
+   **지능**(성격·기억·두뇌·목소리), **설치 마법사**로 캐릭터를 완성합니다.
+4. 오른쪽 인스펙터의 **PSD 자동 감시**에 Krita/Clip Studio Paint 에서 저장할 PSD 경로를 지정하면, 저장할 때마다
+   레이어 이름(`eyes_open`, `mouth_A`, `hair_front` …)을 파츠 슬롯으로 자동 매핑해 뷰포트가 즉시 리로드됩니다.
+5. **💾 프리셋 저장(Ctrl+S)** → `%LOCALAPPDATA%\AI-VTuber-Tool\Presets\<id>\preset.json` 으로 **스테이징 → 원자적 교체** 저장.
+6. **AI-Agent-Runtime** 을 엽니다 → 저장된 프리셋 **카드**가 보입니다 → `▶ 실행` / `⇄ 전환 실행` / 여러 카드 체크 후 `＋ 동시 실행`.
+   - 워커마다 독립 포트(`18100~18199`)·독립 OBS 주소(`http://127.0.0.1:18110/obs`)·독립 기억 폴더(`Runtime/workers/<id>/`)를 씁니다.
+   - 동시 실행 전 RAM/VRAM 여유를 검사해 **경고 모달**을 띄우고, 확인하면 실행합니다.
+   - 호출어 활성은 기본 1개 프리셋만 유지합니다. Ollama(`11434`)·GPT-SoVITS(`9880`)는 **공유 서버 1개**로 라우팅합니다.
+   - OBS 브라우저 소스에는 실행 중인 워커의 `OBS 주소`(예: `http://127.0.0.1:18100/obs`)를 넣습니다.
 
-## 검은 CMD 창 없이 단일 `.exe`로 실행하기
-- `packaging/README_EXE_BUILD.md`, `launch_gui.pyw`, `build_exe.spec`, `.github/workflows/build-windows-exe.yml` 참고 (`pywebview` + PyInstaller `--noconsole`).
+## 프리셋 폴더 계약
+- 기본: `%LOCALAPPDATA%\AI-VTuber-Tool\Presets\` — 환경변수 `AI_VTUBER_PRESETS_DIR` 또는 각 앱 설정에서 변경 가능.
+- `<id>/preset.json`(단일 진입점) · `thumbnail.png` · `appearance/`(rigging.json·appearance.json·parts/**) · `voice/voice.json` · `brain/brain.json`·`brain/character.json` · `memory/memory.json`.
+- Studio 는 `.studio-work/<id>` 작업 사본에서 편집한 뒤 스테이징 → 원자적 교체로 저장합니다. 점으로 시작하는 폴더(`.staging-*`, `.backup`, `.trash`, `.studio-work`)는 실행기 카드 목록에 나오지 않습니다.
+- 실행기는 프리셋 폴더를 **읽기 전용**으로만 봅니다. 상태·기억·로그·TTS 캐시는 `%LOCALAPPDATA%\AI-VTuber-Tool\Runtime\workers\<id>\` 에만 씁니다.
+- 손상 JSON·스키마 불일치·절대경로·`..` 경로·실행 필드가 있는 프리셋은 카드에 "손상됨"으로 표시하고 실행을 막습니다.
 
-## 로그 위치
-- 설치 로그: `logs/setup_YYYYMMDD_HHMM.log`
-- 실행 로그: `logs/run_YYYYMMDD_HHMM.log`
+## 개발·실행 (소스에서)
+```bat
+install.bat
+:: 제작툴
+.venv\Scripts\python.exe launch_studio.pyw
+:: 실행기
+.venv\Scripts\python.exe launch_runtime.pyw
+```
+- 테스트: `python -m unittest discover -s tests -v` · `python tests/test_smoke.py`
+- 시드 생성: `python scripts/build_seed_preset.py --pack aki --out seed_presets`
+- Windows 빌드: `.github/workflows/build-windows-exe.yml` (태그 `v*` 푸시 시 빌드·검증·Release 발행)
+
+## 문서
+- `CHANGELOG_v3.0.0.md` — 변경 상세 · `TEST_CHECKLIST_5MIN.md` — 5분 체크리스트
+- `THIRD_PARTY_NOTICES.md` — 오픈소스 고지(Live2D Cubism Core 미번들 명시) · `CREDITS.md`
+- 로그: 제작툴 `logs/studio_YYYYMMDD.log`, 실행기 `logs/runtime_YYYYMMDD.log`, 워커 `Runtime/workers/<id>/logs/worker_*.log`

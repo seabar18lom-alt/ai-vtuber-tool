@@ -16,6 +16,16 @@ AUDIO_CACHE.mkdir(parents=True, exist_ok=True)
 logger = logging.getLogger("vtuber.tts")
 
 
+def audio_cache_dir() -> Path:
+    """TTS 캐시 폴더. Runtime 워커는 VTUBER_TTS_CACHE_DIR 로 워커 전용 캐시를 격리한다."""
+    env = os.environ.get("VTUBER_TTS_CACHE_DIR", "").strip()
+    if env:
+        path = Path(env).expanduser()
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+    return AUDIO_CACHE
+
+
 def _rate_to_edge_str(rate: float) -> str:
     pct = int(round((float(rate or 1.0) - 1.0) * 100))
     return f"+{pct}%" if pct >= 0 else f"{pct}%"
@@ -36,6 +46,7 @@ def _is_valid_cache_file(path: Path) -> bool:
 
 
 async def synthesize_speech(text: str, voice_cfg: Dict[str, Any]) -> Dict[str, Any]:
+    cache_dir = audio_cache_dir()
     provider = (voice_cfg.get("provider") or "edge_tts").lower()
     if provider == "silent":
         return {"provider": "silent", "audio_url": None, "fallback_browser": False, "note": "무음 모드"}
@@ -47,8 +58,8 @@ async def synthesize_speech(text: str, voice_cfg: Dict[str, Any]) -> Dict[str, A
         voice_name = voice_cfg.get("model") or "ko-KR-SunHiNeural"
         rate_str = _rate_to_edge_str(float(voice_cfg.get("rate", 1.05)))
         key = hashlib.sha256(f"{voice_name}:{rate_str}:{text}".encode("utf-8")).hexdigest()[:16]
-        out_path = AUDIO_CACHE / f"edge_{key}.mp3"
-        tmp_path = AUDIO_CACHE / f"edge_{key}.mp3.part"
+        out_path = cache_dir / f"edge_{key}.mp3"
+        tmp_path = cache_dir / f"edge_{key}.mp3.part"
 
         if _is_valid_cache_file(out_path):
             return {
@@ -93,8 +104,8 @@ async def synthesize_speech(text: str, voice_cfg: Dict[str, Any]) -> Dict[str, A
         rate = float(voice_cfg.get("rate", 1.0))
         ref_audio = str(voice_cfg.get("ref_audio_path") or "").strip()
         key = hashlib.sha256(f"{provider}:{rate:.2f}:{ref_audio}:{text}".encode("utf-8")).hexdigest()[:16]
-        out_path = AUDIO_CACHE / f"{provider}_{key}.wav"
-        tmp_path = AUDIO_CACHE / f"{provider}_{key}.wav.part"
+        out_path = cache_dir / f"{provider}_{key}.wav"
+        tmp_path = cache_dir / f"{provider}_{key}.wav.part"
 
         if _is_valid_cache_file(out_path):
             return {

@@ -12,9 +12,8 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from pipeline.live2d_bridge import FORBIDDEN_SHELL_TOKENS, SECRET_VALUE_PATTERNS
+from shared.safety import FORBIDDEN_SHELL_TOKENS, SECRET_VALUE_PATTERNS, validate_preset_id
 from runtime.paths import load_app_config, resolve_app_dir, save_app_config
-from runtime.presets import validate_preset_id
 
 RUN_REGISTRY_SUBKEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_VALUE_NAME = "AIVTuberTool"
@@ -42,8 +41,13 @@ def resolve_launch_target(
     *,
     executable_path: Optional[str] = None,
     script_path: Optional[str] = None,
+    exe_name: str = "AI-VTuber-Tool.exe",
+    script_name: str = "launch_gui.pyw",
 ) -> tuple[str, Optional[str]]:
-    """단일 .exe 또는 pythonw.exe + launch_gui.pyw 실행 대상을 해석한다."""
+    """단일 .exe 또는 pythonw.exe + 진입 스크립트 실행 대상을 해석한다.
+
+    Runtime(AI-Agent-Runtime.exe)은 exe_name='AI-Agent-Runtime.exe', script_name='launch_runtime.pyw'로 호출한다.
+    """
     app_dir = Path(base_dir).resolve() if base_dir else resolve_app_dir()
     if executable_path:
         exe = str(executable_path).strip()
@@ -53,14 +57,14 @@ def resolve_launch_target(
     if getattr(sys, "frozen", False):
         return str(Path(sys.executable).resolve()), None
 
-    exe_cand = app_dir / "AI-VTuber-Tool.exe"
+    exe_cand = app_dir / exe_name
     if exe_cand.is_file():
         return str(exe_cand.resolve()), None
 
     py_exe = Path(sys.executable).resolve()
     pythonw = py_exe.with_name("pythonw.exe")
     chosen_exe = str(pythonw if pythonw.is_file() else py_exe)
-    gui_script = app_dir / "launch_gui.pyw"
+    gui_script = app_dir / script_name
     return chosen_exe, str(gui_script.resolve())
 
 
@@ -190,6 +194,8 @@ def configure_autostart(
     script_path: Optional[str] = None,
     platform_name: Optional[str] = None,
     reg_backend: Any = None,
+    exe_name: str = "AI-VTuber-Tool.exe",
+    script_name: str = "launch_gui.pyw",
 ) -> Dict[str, Any]:
     """자동 실행 설정을 저장하고 Windows 환경에서는 HKCU Run 레지스트리에 즉시 반영한다."""
     app_dir = Path(base_dir).resolve() if base_dir else resolve_app_dir()
@@ -197,7 +203,9 @@ def configure_autostart(
     flag_enabled = bool(enabled)
     flag_minimized = bool(minimized)
 
-    exe, scr = resolve_launch_target(app_dir, executable_path=executable_path, script_path=script_path)
+    exe, scr = resolve_launch_target(
+        app_dir, executable_path=executable_path, script_path=script_path, exe_name=exe_name, script_name=script_name
+    )
     command = build_autostart_command(exe, preset_id=clean_pid, minimized=flag_minimized, script_path=scr)
 
     save_app_config(

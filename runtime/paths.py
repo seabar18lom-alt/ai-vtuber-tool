@@ -16,10 +16,40 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-APP_VERSION = "2.4.0"
+APP_VERSION = "3.0.0"
+APP_PRODUCTS = ("suite", "studio", "runtime")
+DEFAULT_ASSET_PREFIXES = {
+    "suite": "ai-vtuber-tool",
+    "studio": "AI-Character-Studio",
+    "runtime": "AI-Agent-Runtime",
+}
+DEFAULT_EXE_NAMES = {
+    "suite": "AI-VTuber-Tool.exe",
+    "studio": "AI-Character-Studio.exe",
+    "runtime": "AI-Agent-Runtime.exe",
+}
 CREATE_NO_WINDOW = 0x08000000
 DEFAULT_UPDATER_MANIFEST_URL = "https://api.github.com/repos/seabar18lom-alt/ai-vtuber-tool/releases/latest"
 DEFAULT_UPDATER_TOKEN_ENV = "VTUBER_GITHUB_TOKEN"
+
+
+def app_product() -> str:
+    """현재 프로세스가 어느 제품군(진입점)인지 반환한다: suite(레거시) / studio / runtime."""
+    val = os.environ.get("AI_VTUBER_PRODUCT", "suite").strip().lower()
+    return val if val in APP_PRODUCTS else "suite"
+
+
+def resolve_packs_root(app_dir: Path | None = None) -> Path:
+    """캐릭터 팩 루트 해석: 환경변수 AI_VTUBER_PACKS_ROOT(Studio 작업 사본 등) > <app_dir>/character-pack.
+
+    Studio 는 이 환경변수를 `Presets/.studio-work` 로 설정해 기존 파이프라인 함수들이
+    작업 사본을 팩으로 취급하게 한다. Runtime/레거시에서는 환경변수가 없어 항상 기존 경로를 쓴다.
+    """
+    env = os.environ.get("AI_VTUBER_PACKS_ROOT", "").strip()
+    if env:
+        return Path(env).expanduser().resolve()
+    base = Path(app_dir).resolve() if app_dir else resolve_app_dir()
+    return (base / "character-pack").resolve()
 
 
 def resolve_app_dir() -> Path:
@@ -88,6 +118,8 @@ def default_app_config() -> Dict[str, Any]:
             "token_env": DEFAULT_UPDATER_TOKEN_ENV,
             "timeout_sec": 10,
             "backup_dir": ".backup_prev",
+            "asset_prefix": DEFAULT_ASSET_PREFIXES[app_product()],
+            "exe_name": DEFAULT_EXE_NAMES[app_product()],
         },
     }
 
