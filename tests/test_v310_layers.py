@@ -351,7 +351,7 @@ class TestV310StudioLayerEditing(unittest.TestCase):
 
     def test_version_and_docs_for_v310(self):
         from runtime.paths import APP_VERSION
-        self.assertEqual(APP_VERSION, "3.1.0")
+        self.assertEqual(APP_VERSION, "3.2.0")
         self.assertTrue((ROOT_DIR / "CHANGELOG_v3.1.0.md").is_file())
         self.assertTrue((ROOT_DIR / "docs" / "release-notes-v3.1.0.md").is_file())
 

@@ -1,4 +1,4 @@
-"""v3.1.0 — 실행 시 자동 업데이트 오케스트레이터 (AI-Character-Studio · AI-Agent-Runtime 공용).
+"""v3.2.0 — 실행 시 자동 업데이트 오케스트레이터 (AI-Character-Studio · AI-Agent-Runtime 공용).
 
 동작 계약
 - 서버 startup 이벤트에서 프로세스당 1회, 백그라운드 스레드로 조용히 확인한다.

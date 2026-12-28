@@ -1,4 +1,4 @@
-/* 공용 2D 파츠 렌더러 v3.1.0 — layout(원본 캔버스 좌표 레이어) 데이터 주도 렌더링 + 부드러운 중간 프레임·보간 애니메이션 엔진
+/* 공용 2D 파츠 렌더러 v3.2.0 — layout(원본 캔버스 좌표 레이어) 데이터 주도 렌더링 + 고개 돌리기(yaw 패럴랙스) + 부드러운 중간 프레임·보간 애니메이션 엔진
    - rigging.layout 이 있으면 각 레이어를 layout.layers[i].rect {x,y,w,h} (원본 캔버스 좌표) 그대로 그린다.
    - layout 이 없는 옛 팩(사용자 커스텀 팩 등)은 v2.2.0 하드코딩 좌표 폴백을 그대로 사용한다. */
 window.AvatarRenderer = class AvatarRenderer {
@@ -9,7 +9,7 @@ window.AvatarRenderer = class AvatarRenderer {
     this.backgroundMode = options.transparent ? "transparent" : "dark";
     this.rigging = {
       eyeSize: 1.0, eyeMoveX: 0.0, eyeMoveY: 0.0, blinkRate: 3.8,
-      mouthSize: 1.0, headTilt: 0.0, breathAmount: 1.0, hairSway: 1.0,
+      mouthSize: 1.0, headTilt: 0.0, headTurn: 0.0, headTurnRange: 20.0, breathAmount: 1.0, hairSway: 1.0,
       hairColor: "#dfe4ee", hairHighlight: "#ffffff", eyeColor: "#2563eb",
       skinColor: "#ffeae0", outfitColor: "#f8fafc", accentColor: "#dc2626",
       cut_parts_mapping: {},
@@ -44,6 +44,7 @@ window.AvatarRenderer = class AvatarRenderer {
       eyeOpen: null,
       mouthOpen: null,
       headTilt: null,
+      headTurn: null,
     };
 
     this.lastTime = performance.now();
@@ -82,7 +83,7 @@ window.AvatarRenderer = class AvatarRenderer {
   }
 
   clearTestOverrides() {
-    this.testOverrides = { eyeOpen: null, mouthOpen: null, headTilt: null };
+    this.testOverrides = { eyeOpen: null, mouthOpen: null, headTilt: null, headTurn: null };
   }
 
   setPack(pack) {
@@ -117,6 +118,32 @@ window.AvatarRenderer = class AvatarRenderer {
     });
   }
 
+  /* v3.2.0: 고개 돌리기(yaw) 레이어별 이동 가중치 — 깊이 패럴랙스.
+     코(가장 앞) > 눈썹·홍조·눈·입 > 앞머리 > 옆·정수리 머리카락 > 머리통(0, 목·한복과 묶여 있어 고정).
+     레이어에 `yaw` 숫자가 있으면 그 값을 우선 사용한다. headTurn>0 = 화면 오른쪽으로 고개를 돌림(이목구비 +x 이동). */
+  static headTurnWeight(layer, headTurn = 0) {
+    const l = layer || {};
+    if (l.yaw !== undefined && l.yaw !== null && l.yaw !== "" && Number.isFinite(Number(l.yaw))) return Number(l.yaw);
+    const id = String(l.id || "");
+    const group = String(l.group || "static");
+    if (id === "nose") return 0.95;
+    if (id === "iris") return 0.72;
+    if (group === "eyes") return 0.62;
+    if (group === "brow") return 0.66;
+    if (group === "mouth") return 0.55;
+    if (group === "blush") return 0.60;
+    if (group === "fx") return 0.66;
+    if (id === "hair_front") return 0.30;
+    if (id === "hair_side_L") return headTurn > 0 ? 0.16 : 0.05;
+    if (id === "hair_side_R") return headTurn > 0 ? 0.05 : 0.16;
+    if (id === "hair_top") return 0.06;
+    if (id === "hair_back") return 0.03;
+    if (id === "hair_ornament") return 0.10;
+    if (group === "hair") return 0.06;
+    if (group === "face") return 0.45;
+    return 0.0;
+  }
+
   /* v3.0.3: layout(원본 좌표 보존 레이어) 해석 — 캔버스 없이 순수 계산만 하는 정적 함수(테스트·교차검증용).
      각 레이어: { id, file, rect:{x,y,w,h}(원본 캔버스 좌표), z, visible, group, opacity, sway }
      group: body|hair|face|static(항상) / eyes|iris|brow|mouth|blush|fx(상태에 따라 한 variant만) */
@@ -136,6 +163,13 @@ window.AvatarRenderer = class AvatarRenderer {
     const sway = Number(state.sway) || 0;
     const lookX = Number(state.lookX) || 0;
     const lookY = Number(state.lookY) || 0;
+    // v3.2.0: 고개 돌리기(좌↔우 yaw). 20°에서 코가 1024 캔버스 기준 약 28.5px 이동하는 선형 스케일.
+    const maxTurn = Number(r.headTurnRange) > 0 ? Number(r.headTurnRange) : 20;
+    const turnRaw = Number(state.headTurn);
+    const headTurn = Number.isFinite(turnRaw) ? Math.max(-maxTurn, Math.min(maxTurn, turnRaw)) : 0;
+    const turnT = maxTurn > 0 ? Math.min(1, Math.abs(headTurn) / maxTurn) : 0;
+    const turnK = 30 * (cw / 1024) * (headTurn / 20);
+    const turnCos = Math.cos((headTurn * Math.PI) / 180);
 
     const active = {};
     if (em === "singing" || (em === "happy" && eyeState === "closed")) active.eyes = "eyes_smile";
@@ -184,11 +218,28 @@ window.AvatarRenderer = class AvatarRenderer {
       if (group === "iris") { dx += lookX; dy += lookY; }
       const swayFactor = Number.isFinite(Number(layer.sway)) ? Number(layer.sway) : (group === "hair" ? 0.25 : 0);
       if (swayFactor) dx += sway * swayFactor;
+      // v3.2.0 고개 돌리기: 레이어를 기울이지 않고(회전 없음) 깊이 순서대로 좌우 평행 이동 + 원근 축소.
+      let sx = 1.0;
+      let split = null;
+      if (headTurn !== 0) {
+        dx += turnK * AvatarRenderer.headTurnWeight(layer, headTurn);
+        if (group === "eyes" || group === "iris" || group === "brow" || group === "blush") sx = turnCos;
+        else if (group === "mouth") sx = 0.5 + 0.5 * turnCos;
+        else if (layer.id === "hair_side_L" || layer.id === "hair_side_R") sx = 1 - 0.05 * turnT;
+        if (group === "eyes" || group === "iris") {
+          // 눈 한 쌍은 반쪽씩 따로 그려서 먼 쪽(돌리는 방향 반대쪽) 눈을 살짝 축소한다.
+          const far = 1 - 0.22 * turnT;
+          const near = 1 + 0.05 * turnT;
+          split = headTurn > 0
+            ? { left: { sx: far }, right: { sx: near } }
+            : { left: { sx: near }, right: { sx: far } };
+        }
+      }
       draw.push({
         slot: layer.id,
         file: layer.file || (r.cut_parts_mapping || {})[layer.id] || "",
         x, y, w, h, z: Number(layer.z) || 0,
-        dx, dy, sy,
+        dx, dy, sx, sy, split,
         alpha: Math.max(0, Math.min(1, alpha)),
         opacity: Math.max(0, Math.min(1, opacity)),
       });
@@ -388,6 +439,8 @@ window.AvatarRenderer = class AvatarRenderer {
   _renderLayoutParts(ctx, W, H, lay) {
     const r = this.rigging;
     const headDeg = this.testOverrides.headTilt !== null ? Number(this.testOverrides.headTilt) : (r.headTilt ?? 0);
+    const yawDeg = (this.testOverrides.headTurn !== null && this.testOverrides.headTurn !== undefined)
+      ? Number(this.testOverrides.headTurn) : Number(r.headTurn ?? 0);
     const breath = Math.sin(this.elapsed * 2.1) * 5 * (r.breathAmount ?? 1);
     const cv = lay.canvas || {};
     const unit = (Number(cv.w) > 0 ? Number(cv.w) : 1024) / 540; // 옛 540px 뷰 기준 수치를 캔버스 좌표로 환산
@@ -400,7 +453,7 @@ window.AvatarRenderer = class AvatarRenderer {
     const frame = AvatarRenderer.resolveLayoutFrame(r, {
       emotion: this.emotion, eyeFrameState: this.eyeFrameState, eyeOpenValue: this.eyeOpenValue,
       mouthFrameState: this.mouthFrameState, mouthOpenValue: this.mouthOpenValue, viseme: this.viseme,
-      fade, sway, lookX, lookY,
+      fade, sway, lookX, lookY, headTurn: yawDeg,
     });
     if (!frame) return;
     const cw = frame.canvas.w, ch = frame.canvas.h;
@@ -421,11 +474,30 @@ window.AvatarRenderer = class AvatarRenderer {
       let mul = 1;
       if (d.slot === "iris" || d.slot.startsWith("eyes_")) mul = eyeMul;
       else if (d.slot.startsWith("mouth_")) mul = mouthMul;
-      const w = d.w * mul;
+      const drawSx = Number.isFinite(Number(d.sx)) ? Number(d.sx) : 1.0;
+      const w = d.w * mul * drawSx;
       const h = d.h * d.sy * mul;
       const cx = d.x + d.w / 2 + d.dx;
       const cy = d.y + d.h / 2 + d.dy;
       const alpha = d.alpha * d.opacity;
+      if (d.split) {
+        // v3.2.0: 눈 한 쌍을 반쪽씩 따로 그린다(먼 쪽 눈 축소). 반쪽 경계는 PNG 가로 정중앙.
+        const sw = img.naturalWidth / 2;
+        const sh = img.naturalHeight;
+        const halfW = w / 2;
+        const parts = [["left", 0, -1], ["right", 1, 1]];
+        for (const [side, idx, sign] of parts) {
+          const sp = d.split[side] || {};
+          const s = Number.isFinite(Number(sp.sx)) ? Number(sp.sx) : 1.0;
+          const tw = halfW * s;
+          const hcx = cx + sign * (halfW / 2);
+          ctx.save();
+          if (alpha < 0.999) ctx.globalAlpha *= alpha;
+          ctx.drawImage(img, idx * sw, 0, sw, sh, hcx - tw / 2, cy - h / 2, tw, h);
+          ctx.restore();
+        }
+        continue;
+      }
       if (alpha < 0.999) {
         ctx.save();
         ctx.globalAlpha *= alpha;

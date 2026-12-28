@@ -1,4 +1,4 @@
-/* AI-Character-Studio v3.1.0 — 도킹형 제작툴 프론트엔드 (외형·리그·지능·설정·그리기 워크벤치 연동) */
+/* AI-Character-Studio v3.2.0 — 도킹형 제작툴 프론트엔드 (외형·리그·지능·설정·그리기 워크벤치 연동) */
 (() => {
   "use strict";
 
@@ -347,14 +347,14 @@
       hairSway: Number($("rig-hairSway").value),
       blinkRate: Number($("rig-blinkRate").value),
     };
-    // v3.1.0: 레이어 편집(rect·visible·z·opacity·checklist_key) 결과도 함께 저장한다.
+    // v3.2.0: 레이어 편집(rect·visible·z·opacity·checklist_key) 결과도 함께 저장한다.
     const lay = layoutOf();
     if (lay) out.layout = JSON.parse(JSON.stringify(lay));
     return out;
   }
 
   /* ------------------------------------------------------------------ */
-  /* v3.1.0 레이어(layout) 편집 — 캔버스 드래그 이동·모서리 크기·숨김·순서·원본 복원 */
+  /* v3.2.0 레이어(layout) 편집 — 캔버스 드래그 이동·모서리 크기·숨김·순서·원본 복원 */
   /* ------------------------------------------------------------------ */
   const LAYOUT_CHECKLIST_KEYS = [
     ["", "지정 안 함"], ["face", "얼굴 베이스"], ["hair_front", "앞머리"], ["hair_back", "뒷머리"],
@@ -1163,7 +1163,7 @@
   }
   function showAbout() {
     const s = state.session || {};
-    banner(`AI-Character-Studio v${s.version || "3.1.0"} · 프리셋 폴더: ${s.presets_dir || "-"} · 작업 사본: ${s.work_root || "-"}`, 10000);
+    banner(`AI-Character-Studio v${s.version || "3.2.0"} · 프리셋 폴더: ${s.presets_dir || "-"} · 작업 사본: ${s.work_root || "-"}`, 10000);
   }
   function fillPartsPath() {
     const wr = (state.session && state.session.work_root) || "";
@@ -1319,8 +1319,8 @@
     };
     $("test-headTilt").oninput = () => {
       const v = Number($("test-headTilt").value);
-      $("val-testHead").textContent = String(v);
-      state.renderer && state.renderer.setTestOverrides({ headTilt: v === 0 ? null : v });
+      $("val-testHead").textContent = v > 0 ? `+${v}` : String(v);
+      state.renderer && state.renderer.setTestOverrides({ headTurn: v === 0 ? null : v });
     };
     $("resetTestOverridesBtn").onclick = () => {
       $("test-eyeOpen").value = "-0.05"; $("test-mouthOpen").value = "-0.05"; $("test-headTilt").value = "0";

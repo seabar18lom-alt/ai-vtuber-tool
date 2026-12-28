@@ -459,7 +459,7 @@ def get_layer_checklist(pack_id: str, base_dir: Path | None = None) -> Dict[str,
                         layout_tokens.append(f"layout:{str(lay_item.get('id')).lower()} {str(lay_item.get('file') or '').lower()}")
                         ck = str(lay_item.get("checklist_key") or "").strip()
                         if ck:
-                            # v3.1.0: 사용자가 Studio 레이어에서 필수 슬롯으로 직접 지정한 레이어
+                            # v3.2.0: 사용자가 Studio 레이어에서 필수 슬롯으로 직접 지정한 레이어
                             layout_assigned.setdefault(ck, []).append(f"layout:{lay_item.get('id')} (지정)")
     except Exception:
         layout_tokens = []

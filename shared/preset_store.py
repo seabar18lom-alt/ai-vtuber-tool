@@ -1,4 +1,4 @@
-"""공용 프리셋 저장소 계약 v1 (v3.1.0 — Studio 쓰기 / Runtime 읽기 전용).
+"""공용 프리셋 저장소 계약 v1 (v3.2.0 — Studio 쓰기 / Runtime 읽기 전용).
 
 한눈에 보는 계약:
 - 기본 폴더: `%LOCALAPPDATA%\\AI-VTuber-Tool\\Presets\\` (환경변수 `AI_VTUBER_PRESETS_DIR` 우선,
@@ -552,10 +552,47 @@ def copy_missing_appearance_files(
     return stats
 
 
+# v3.2.0: v3.0.3~v3.1.0 아키 기본 레이아웃(머리카락이 길게 떠 있던 보정값)의 지문.
+# 사용자가 Studio 에서 한 번도 편집하지 않은 순정 레이아웃만 새 보정값으로 올린다.
+AKI_LAYOUT_LEGACY_V1_SHA256 = "7efe617e9e539b119bb9fd0ff328f513731aaef70dba3df35b309393777f38da"
+
+
+def aki_layout_fingerprint(layout: Any) -> str:
+    """v3.2.0 — layout 의 rect·z·표시·그룹·투명도·흔들림만으로 만든 순서 무관 지문(origin_rect·name 등 무시)."""
+    rows = []
+
+    def _num(v: Any) -> float:
+        try:
+            return round(float(v), 2)
+        except Exception:
+            return 0.0
+
+    for l in (layout or {}).get("layers") or [] if isinstance(layout, dict) else []:
+        if not isinstance(l, dict):
+            continue
+        r = l.get("rect") if isinstance(l.get("rect"), dict) else {}
+        rows.append({
+            "id": str(l.get("id") or ""),
+            "file": str(l.get("file") or ""),
+            "rect": [_num(r.get("x")), _num(r.get("y")), _num(r.get("w")), _num(r.get("h"))],
+            "z": _num(l.get("z")),
+            "visible": bool(l.get("visible", True)),
+            "group": str(l.get("group") or "static"),
+            "opacity": _num(l.get("opacity", 1.0)),
+            "sway": _num(l.get("sway")) if l.get("sway") is not None else None,
+        })
+    rows.sort(key=lambda r: r["id"])
+    raw = json.dumps(rows, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def ensure_aki_layout(preset_dir: Path | str, *, seed_dir: Path | str | None = None) -> bool:
-    """v3.0.3 — aki 프리셋 rigging.json 에 시드의 `layout`(원본 캔버스 좌표 레이어)이 없으면 병합한다.
+    """v3.0.3 — aki 프리셋 rigging.json 에 시드의 `layout`(원본 캔버스 좌표 레이어)을 병합한다.
 
     - 기존 사용자 설정(eyeSize·기존 매핑·임의 키)은 보존하고, `layout`·`layout_version` 만 보충한다.
+    - v3.2.0: layout 이 없거나, 사용자가 편집하지 않은(v3.0.3~v3.1.0 순정 지문) 구버전 보정값이면
+      시드의 새 보정값(layout_version 2 — 머리카락을 얼굴에 붙게 재보정 + headTurn 기본값)으로 올린다.
+      Studio 에서 저장해 `layout_user_edited` 가 붙은 layout 은 절대 덮지 않는다.
     - 구 기본값 `hair_top: common-hair/01_04.png`(아호게 포함) 는 새 파일이 대상 프리셋에 실제로 있을 때만
       시드의 아호게 제거 파일(`common-hair/01_04_noahoge.png`)로 바꾼다.
     - 시드 없음·rigging.json 없음·쓰기 실패 시 예외 없이 False.
@@ -579,11 +616,30 @@ def ensure_aki_layout(preset_dir: Path | str, *, seed_dir: Path | str | None = N
         if not isinstance(cur, dict):
             return False
         changed = False
+        seed_ver = int(seed_rig.get("layout_version") or 1)
+        cur_ver = int(cur.get("layout_version") or 1)
         cur_layout = cur.get("layout")
-        if not (isinstance(cur_layout, dict) and isinstance(cur_layout.get("layers"), list) and cur_layout["layers"]):
+        has_layout = isinstance(cur_layout, dict) and isinstance(cur_layout.get("layers"), list) and bool(cur_layout["layers"])
+        upgraded_layout = False
+        if not has_layout:
             cur["layout"] = seed_lay
-            cur["layout_version"] = seed_rig.get("layout_version", 1)
+            cur["layout_version"] = seed_ver
+            upgraded_layout = True
             changed = True
+        elif (
+            seed_ver > cur_ver
+            and not cur.get("layout_user_edited")
+            and aki_layout_fingerprint(cur_layout) in (AKI_LAYOUT_LEGACY_V1_SHA256,)
+        ):
+            # v3.2.0: 사용자가 편집하지 않은 순정 v3.0.3~v3.1.0 레이아웃만 새 보정값으로 올린다.
+            cur["layout"] = seed_lay
+            cur["layout_version"] = seed_ver
+            upgraded_layout = True
+            changed = True
+        if upgraded_layout:
+            for key in ("headTurn", "headTurnRange"):
+                if key not in cur and key in seed_rig:
+                    cur[key] = seed_rig[key]
         old_default = "common-hair/01_04.png"
         seed_map = seed_rig.get("cut_parts_mapping") if isinstance(seed_rig.get("cut_parts_mapping"), dict) else {}
         new_top = seed_map.get("hair_top")
@@ -1214,7 +1270,7 @@ def build_preset_from_pack(
     description: str = "",
     wake_phrases: Optional[List[str]] = None,
     tags: Optional[List[str]] = None,
-    created_by: str = "AI-Character-Studio 3.1.0",
+    created_by: str = "AI-Character-Studio 3.2.0",
 ) -> Dict[str, Any]:
     """character-pack 레이아웃 폴더(또는 이미 완성된 프리셋 폴더)를 프리셋 계약 폴더로 변환해 out_dir 에 쓴다."""
     pid = validate_preset_id(preset_id)

@@ -1048,8 +1048,8 @@ function bindEvents() {
   };
   $("test-headTilt").oninput = (e) => {
     const v = Number(e.target.value);
-    $("val-testHead").textContent = String(v);
-    if (state.studioRenderer) state.studioRenderer.setTestOverrides({ headTilt: v });
+    $("val-testHead").textContent = v > 0 ? `+${v}` : String(v);
+    if (state.studioRenderer) state.studioRenderer.setTestOverrides({ headTurn: v === 0 ? null : v });
   };
   $("resetTestOverridesBtn").onclick = () => {
     $("test-eyeOpen").value = "-0.05"; $("val-testEye").textContent = "자동";

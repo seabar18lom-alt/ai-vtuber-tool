@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec — AI-Character-Studio.exe (v3.1.0, 콘솔 없는 도킹형 전문 제작툴 번들).
+"""PyInstaller spec — AI-Character-Studio.exe (v3.2.0, 콘솔 없는 도킹형 전문 제작툴 번들).
 
 포함: launch_studio.pyw, runtime/server.py(v2.4.0 파이프라인 API + Studio v3 라우터 포함),
       pipeline/{auto_parts,psd_prep,live2d_bridge}, studio/{studio_api,psd_watch},

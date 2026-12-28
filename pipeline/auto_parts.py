@@ -229,7 +229,7 @@ def update_rigging_mapping(appearance_dir: Path, updates: Dict[str, str]) -> Dic
     return merged
 
 
-# v3.1.0: 자동 분리 레이어의 그룹 분류(렌더러 variant 규칙과 동일한 이름 규칙)
+# v3.2.0: 자동 분리 레이어의 그룹 분류(렌더러 variant 규칙과 동일한 이름 규칙)
 LAYOUT_GROUPS = ("body", "hair", "face", "eyes", "iris", "brow", "mouth", "blush", "fx", "static", "original")
 ORIGINAL_LAYER_ID = "original_source"
 
@@ -264,7 +264,7 @@ def write_layout(
     source: str = "",
     force: bool = False,
 ) -> Dict[str, Any]:
-    """v3.1.0 — rigging.json 에 원본 캔버스 좌표 보존 `layout` 을 원자적으로 기록한다.
+    """v3.2.0 — rigging.json 에 원본 캔버스 좌표 보존 `layout` 을 원자적으로 기록한다.
 
     - 이미 캘리브레이션된 캔버스 좌표 layout(예: 아키 1024 캔버스, coordinate_space="canvas")이 있으면
       `force=True` 가 아닌 한 덮지 않는다(사용자 캘리브레이션 보호). 다른 키는 보존한다.
@@ -786,7 +786,7 @@ def split_sheet_to_pack(
     assigned: List[Dict[str, Any]] = []
     layout_layers: List[Dict[str, Any]] = []
     for idx, (slot, cell) in enumerate(zip(slots, cells)):
-        # v3.1.0 보수적 분리: 셀 경계를 자르지 않고 감지된 연결요소 전체 + padding 을 원본 좌표 그대로 떼어 낸다.
+        # v3.2.0 보수적 분리: 셀 경계를 자르지 않고 감지된 연결요소 전체 + padding 을 원본 좌표 그대로 떼어 낸다.
         x0 = max(0, int(cell["x0"]) - pad)
         y0 = max(0, int(cell["y0"]) - pad)
         x1 = min(w, int(cell["x1"]) + pad)
@@ -824,7 +824,7 @@ def split_sheet_to_pack(
             "group": slot_group(slot),
         })
 
-    # v3.1.0 비파괴 원본 레이어: 원본 이미지 픽셀을 그대로 보존한 레이어(기본 숨김 · 원클릭 복원용).
+    # v3.2.0 비파괴 원본 레이어: 원본 이미지 픽셀을 그대로 보존한 레이어(기본 숨김 · 원클릭 복원용).
     # 어떤 픽셀도 버리지 않는다 — 분리 결과가 마음에 안 들면 이 레이어를 켜서 원본 그대로 되살린다.
     orig_rel = f"auto/{st}/_original/source.png"
     orig_path = out_root / "_original" / "source.png"
@@ -1058,7 +1058,7 @@ def import_parts_source(
 
         full_map = update_rigging_mapping(appearance_dir, updates)
 
-        # v3.1.0: 미리 나눈 레이어 PNG 묶음이 모두 같은 캔버스 크기(원본 캔버스 레이어)면 원본 좌표를 보존해
+        # v3.2.0: 미리 나눈 레이어 PNG 묶음이 모두 같은 캔버스 크기(원본 캔버스 레이어)면 원본 좌표를 보존해
         #   layout 으로 저장한다. 크기가 제각각인 낱개 컷 파츠는 원본 위치 정보가 없으므로 좌표를 지어내지 않는다.
         layout_res: Dict[str, Any] = {"written": False, "reason": "layers_not_same_canvas"}
         sizes = {(a["width"], a["height"]) for a in assigned}

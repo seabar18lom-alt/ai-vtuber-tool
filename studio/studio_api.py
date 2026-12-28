@@ -1,4 +1,4 @@
-"""AI-Character-Studio v3.1.0 전용 API 라우터 (`/api/studio/*`, `/preset-assets/*`, `/api/studio/paint/*`).
+"""AI-Character-Studio v3.2.0 전용 API 라우터 (`/api/studio/*`, `/preset-assets/*`, `/api/studio/paint/*`).
 
 - 공용 프리셋 저장소(`shared.preset_store`)의 작업 사본(`Presets/.studio-work/<id>`)을 편집한다.
 - `save` 는 스테이징 → 원자적 교체(`save_work_copy`)로 `Presets/<id>` 에 저장한다.
@@ -406,7 +406,7 @@ _LAYOUT_GROUPS = {"body", "hair", "face", "eyes", "iris", "brow", "mouth", "blus
 
 
 def _sanitize_layout(lay_in: Dict[str, Any], work: Path) -> Dict[str, Any]:
-    """v3.1.0 — Studio 가 보낸 layout(레이어 rect·visible·z 등)을 검증해 안전한 값만 통과시킨다."""
+    """v3.2.0 — Studio 가 보낸 layout(레이어 rect·visible·z 등)을 검증해 안전한 값만 통과시킨다."""
     if not isinstance(lay_in, dict):
         raise PresetError("INVALID_VALUE", "layout 형식이 올바르지 않습니다.")
     canvas_in = lay_in.get("canvas") if isinstance(lay_in.get("canvas"), dict) else {}
@@ -455,6 +455,9 @@ def _sanitize_layout(lay_in: Dict[str, Any], work: Path) -> Dict[str, Any]:
             row["file"] = rel
         if item.get("sway") is not None:
             row["sway"] = round(_clamp_float(item.get("sway"), -2.0, 2.0, 0.0), 3)
+        if item.get("yaw") is not None:
+            # v3.2.0: 고개 돌리기(yaw) 패럴랙스 가중치(레이어별 선택 값)
+            row["yaw"] = round(_clamp_float(item.get("yaw"), -2.0, 2.0, 0.0), 3)
         origin = item.get("origin_rect")
         if isinstance(origin, dict):
             try:
@@ -536,6 +539,7 @@ def _apply_edits_to_work(preset_id: str, edits: Dict[str, Any]) -> None:
         app_edit = edits["appearance"]
         numeric = {
             "eyeSize": (0.7, 1.35), "mouthSize": (0.7, 1.4), "headTilt": (-12.0, 12.0),
+            "headTurn": (-20.0, 20.0), "headTurnRange": (5.0, 45.0),
             "breathAmount": (0.0, 2.0), "hairSway": (0.0, 2.0), "blinkRate": (1.5, 8.0),
             "eyeMoveX": (-1.0, 1.0), "eyeMoveY": (-1.0, 1.0),
         }
@@ -549,9 +553,11 @@ def _apply_edits_to_work(preset_id: str, edits: Dict[str, Any]) -> None:
         if "renderer_mode" in app_edit and str(app_edit["renderer_mode"]) in {"auto", "cut_parts", "vector"}:
             rig["renderer_mode"] = str(app_edit["renderer_mode"])
         if isinstance(app_edit.get("layout"), dict):
-            # v3.1.0: Studio 레이어 편집(rect·visible·z·opacity·checklist_key) 저장 — 검증 후 rigging.json 에 기록
+            # v3.2.0: Studio 레이어 편집(rect·visible·z·opacity·checklist_key) 저장 — 검증 후 rigging.json 에 기록
             rig["layout"] = _sanitize_layout(app_edit["layout"], work)
-            rig["layout_version"] = 1
+            # v3.2.0: 사용자가 직접 편집한 layout 은 시드 업그레이드(ensure_aki_layout)로 덮지 않는다.
+            rig["layout_version"] = max(int(rig.get("layout_version") or 1), 2)
+            rig["layout_user_edited"] = True
         if isinstance(app_edit.get("cut_parts_mapping"), dict):
             mapping = dict(rig.get("cut_parts_mapping") or {})
             for slot, rel in app_edit["cut_parts_mapping"].items():

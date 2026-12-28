@@ -1,4 +1,4 @@
-/* AI-Agent-Runtime v3.1.0 — 실행기 매니저 UI (프리셋 카드 · 전환/동시 실행 · 자원 확인 · 대화 테스트 · OBS 미리보기 · 시작 자동 업데이트) */
+/* AI-Agent-Runtime v3.2.0 — 실행기 매니저 UI (프리셋 카드 · 전환/동시 실행 · 자원 확인 · 대화 테스트 · OBS 미리보기 · 시작 자동 업데이트) */
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
